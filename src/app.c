@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "browser.h"
+#ifdef AGAVE_LIVE_TEST
+#include "../test/live.h"
+#endif
 
 struct ui {
 	fw89_app *app;
@@ -314,6 +317,12 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 		return r != FW89_ROLE_END && r != FW89_ROLE_APP_SWITCHER;
 	}
 	if (k->type == FW89_KEY_PRESS) {
+#ifdef AGAVE_LIVE_TEST
+		if (d > 0 && d <= 9 && !strcmp(u->current, HOME)) {
+			open_page(u, sites[d], PUSH);
+			return true;
+		}
+#endif
 		if (r == FW89_ROLE_SOFT_RIGHT) {
 			if (!u->depth)
 				return false;
@@ -450,5 +459,5 @@ const struct fw89_app_def agave_app = {.id = "agave",
         .pause = pause_app,
         .resume = resume_app,
         .open = launch};
-FW89_UI_APP("agave", "1.1", agave_app);
+FW89_UI_APP("agave", "1.2", agave_app);
 FW89_TITLE("Agave");

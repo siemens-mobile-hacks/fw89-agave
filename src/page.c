@@ -13,7 +13,7 @@
 #include <unistd.h>
 
 extern void ag_style(MaCrossView *, const char *);
-extern void ag_links(MaCrossView *);
+extern int ag_links(MaCrossView *, int);
 extern void ag_limit(void);
 extern void ag_activate(int, const char *, bool);
 
@@ -53,13 +53,14 @@ static const char fit_css[] =
         "box-sizing:border-box!important;position:static!important;float:none!important;"
         "white-space:normal!important;word-wrap:break-word!important;overflow-wrap:anywhere!"
         "important;"
-        "margin-left:0!important;margin-right:0!important;padding-left:2px!important;padding-right:"
-        "2px!important;"
+        "margin-left:0!important;margin-right:0!important;padding-left:0!important;padding-right:"
+        "0!important;"
         "height:auto!important;max-height:none!important;overflow:visible!important}"
         "table,tbody,thead,tfoot,th,td,tr,caption,section,article,main,header,footer,nav,div,form,"
         "figure {display:block!important}"
         "tr{margin-bottom:4px!important}pre,code{white-space:pre-wrap!important;word-break:break-"
         "all!important}"
+        "h1,h2,h3{font-size:120%!important;margin:4px 0!important}td a+a{margin-left:3px!important}"
         "li{list-style-position:inside!important}input,select,textarea {max-width:90%!important}"
         "script,style,head,template,[hidden]{display:none!important}";
 
@@ -246,6 +247,7 @@ static void clear_view(struct page *p) {
 	p->text = NULL;
 }
 static void reader(struct page *p, const char *reason) {
+	printf("agave: fallback peak=%u\n", (unsigned)engine_peak());
 	clear_view(p);
 	if (!p->html) {
 		status(p, "%s", reason);
@@ -280,6 +282,7 @@ static bool get_page(struct page *p) {
 		}
 		int err = download(p, &u, &r, 0);
 		if (err || !r.body || !r.len) {
+			printf("agave: failed err=%d tls=%d status=%d\n", err, r.tls_error, r.status);
 			status(p, "%s",
 			        p->cancel       ? "Cancelled"
 			        : r.tls_error   ? "TLS failed"
@@ -412,7 +415,7 @@ static void handle(struct page *p) {
 		} else {
 			macross_view_reflow(view);
 			forget_links(p);
-			ag_links(view);
+			ag_links(view, p->fit ? p->h : 0);
 			p->focus = index < p->count ? index : -1;
 			paint(p);
 			if (p->form_rejected) {
@@ -471,7 +474,7 @@ static void handle(struct page *p) {
 			ag_style(view, fit_css);
 		}
 		macross_view_reflow(view);
-		ag_links(view);
+		p->y = ag_links(view, p->fit ? p->h : 0);
 		p->ticks = p->script && strcmp(p->address, HOME) ? 30 : 0;
 	}
 	if (view)

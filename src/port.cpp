@@ -102,16 +102,38 @@ extern "C" void ag_limit() {
 extern "C" int page_control(const char *, const char *, int, int, int, int, int);
 static HTMLGenericFormElement *controls[192];
 
-extern "C" void ag_links(MaCrossView *v) {
+static void collect(Document *doc, Node *start, Node *end);
+extern "C" int ag_links(MaCrossView *v, int screen) {
 	Document *doc = v->view->mainframe()->document();
 	if (!doc)
-		return;
+		return 0;
 	for (auto &c : controls) {
 		if (c)
 			c->deref();
 		c = nullptr;
 	}
-	for (Node *n = doc->firstChild(); n; n = n->traverseNextNode(doc)) {
+	// Long navigation menus can consume the entire bounded link table.
+	// Start at the visible main landmark and wrap to the header last.
+	if (screen > 0) {
+		for (Node *n = doc->firstChild(); n; n = n->traverseNextNode(doc)) {
+			if (!n->renderer() || !n->isElementNode())
+				continue;
+			auto e = static_cast<Element *>(n);
+			if (e->localName() != "main" && e->getAttribute(String("role")) != "main")
+				continue;
+			IntRect r = e->getRect();
+			if (r.y() >= screen && r.height() > 0) {
+				collect(doc, n, nullptr);
+				collect(doc, doc->firstChild(), n);
+				return r.y();
+			}
+		}
+	}
+	collect(doc, doc->firstChild(), nullptr);
+	return 0;
+}
+static void collect(Document *doc, Node *start, Node *end) {
+	for (Node *n = start; n && n != end; n = n->traverseNextNode(doc)) {
 		if (!n->renderer())
 			continue;
 		if (n->isLink() && n->hasTagName(HTMLNames::aTag)) {

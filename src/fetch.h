@@ -58,6 +58,10 @@ struct fetch_result {
 	size_t len;
 };
 
+/* Replace the owned body on success. A gzip stream must be complete or
+   fill the entire decoded document budget before we accept it. */
+int fetch_unpack(struct fetch_result *res);
+
 typedef struct fetch fetch;
 
 /* Starts the request of u on a thread. prio > 0 sets the thread's priority (SCHED_FIFO). NULL with

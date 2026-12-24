@@ -2,7 +2,7 @@
 
 Agave as an installable FW89 keypad browser. It connects directly over HTTP or HTTPS. Rendering, text extraction, image decoding and optional JavaScript all run on the phone.
 
-Choose **agave.pkg89** for optional JavaScript or **agave-static.pkg89** for the smaller build without the VM. Both install as Agave 1.1 with ID `agave`. Install one edition at a time. In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
+Choose **agave.pkg89** for optional JavaScript or **agave-static.pkg89** for the smaller build without the VM. Both install as Agave 1.2 with ID `agave`. Install one edition at a time. In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
 
 ## Controls
 
@@ -22,7 +22,7 @@ Choose **agave.pkg89** for optional JavaScript or **agave-static.pkg89** for the
 | Left softkey | Options, including Load resources, Reload, Home and Close. |
 | Right softkey | Stop, Back or Exit. Back fetches the previous address again. |
 
-Fit width is on by default. It stacks table cells, wraps long strings, removes fixed widths and disables sideways navigation. If the result still exceeds the panel width, Agave uses the native text reader. Original layout restores the site's dimensions. Changing rendering options rebuilds the current document from its downloaded bytes and can rerun enabled scripts and resource requests.
+Fit width is on by default. If the main landmark starts a screen or more below the top, Agave scrolls to it and lists its links first. Scroll up to reach the header. It stacks table cells, wraps long strings, removes fixed widths and disables sideways navigation. If the result still exceeds the panel width, Agave uses the native text reader. Original layout restores the site's dimensions. Changing rendering options rebuilds the current document from its downloaded bytes and can rerun enabled scripts and resource requests.
 
 Scripts, site resources and site data start off. **Load resources** allows up to six same-origin CSS, image or script requests. Scripts also require key 9. The firmware decoder supplies a bounded RGB565 first frame for supported images. HTTPS redirects to HTTP are refused.
 
@@ -36,6 +36,10 @@ In the standard edition, 9 enables JavaScript. **Load resources** also permits s
 
 * Cookies are scoped to the exact protocol, host and port, including path and Secure checks. The store supports 16 session and 16 Max-Age cookies. Domain cookies are rejected. Expires-only cookies last for the session. The port does not expose document.cookie.
 * localStorage supports key, length, getItem, setItem, removeItem and clear. There is room for four origins with up to 4 KiB of JSON per origin. Site data is allocated only when used. Changes are saved using the firmware's atomic replacement API.
+
+## Live site tests
+
+See [Live test results](LIVE.md) for screenshots in the release archive, guest RAM measurements and limitations. For extended GPRS use, build FW89 with commit `c03cbe4ab` on `fw89-agave-sdk`. This fixes a receive buffer leak in the firmware. Installing the app alone leaves the original modem code in place. The SDK ABI is unchanged.
 
 ## Build
 
@@ -64,6 +68,14 @@ PACKAGE="$PWD/agave-static.pkg89" bash test/boot.sh s75
 
 To exercise installation through the actual Files menu, start with the named emulator stopped and run `bash test/install.sh el71` or `PACKAGE="$PWD/agave-static.pkg89" bash test/install.sh s75`. This copies the package into the data partition, boots the emulator, selects Install and opens the installed ELF. Stop the instance after testing.
 
+For public site tests, use the standard edition with test-only home screen shortcuts. The test loads the URLs in `test/live.h` directly. Use the same commands with s75. Use one digit for a single site. Set SCROLL=22 for extra article captures. The Google Search test also enables JS on the same response. A redirect or challenge can produce HTTP 200, so inspect the pictures.
+
+```sh
+make -j8 FW89="$FW" build/live.pkg89
+PACKAGE="$PWD/build/live.pkg89" bash test/boot.sh el71
+python3 test/live.py el71 tmp/live 123456789
+```
+
 For repeatable network tests, run `python3 test/sites.py` in another terminal. This serves test pages on loopback port 8891 through the emulator's slirp host address. It is only a test origin. The fixture package changes the first home link to that origin.
 
 ```sh
@@ -83,12 +95,11 @@ Measured on the EL71 and S75 emulators with the default installed apps. Sizes in
 
 | Measurement | Standard | Static |
 | --- | ---: | ---: |
-| pkg89 download | 1,661,287 | 1,245,219 |
-| Installed code reported by FW89 | 2,563,180 | 1,959,028 |
+| pkg89 download | 1,662,029 | 1,245,692 |
+| Installed code reported by FW89 | 2,564,196 | 1,960,044 |
 | ELF .data + .bss | 28,064 | 6,604 |
-| Files install, KiB programmed (EL71) | 2,552 | 1,956 |
 
-The wide page without subresources peaked at 644,714 bytes of tracked renderer allocations on EL71 with scripts disabled and 719,280 with scripts enabled. S75 measured 643,135 and 717,701. At first paint with scripts, CSS and PNG the figures were 875,942 and 874,363 bytes respectively. These peaks include the renderer's allocation headers. Additional costs include two RGB565 surfaces (236,160 bytes on EL71 and 67,584 on S75), a 128 KiB worker stack, a 32 KiB fetch stack during requests, HTML, link copies, network/TLS buffers, SDK decoder memory, allocator overhead, the UI and about 42 KiB when the optional site store is allocated.
+In the 1.1 fixture tests, the wide page without subresources peaked at 644,714 bytes of tracked renderer allocations on EL71 with scripts disabled and 719,280 with scripts enabled. S75 measured 643,135 and 717,701. At first paint with scripts, CSS and PNG the figures were 875,942 and 874,363 bytes respectively. These peaks include the renderer's allocation headers. Additional costs include two RGB565 surfaces (236,160 bytes on EL71 and 67,584 on S75), a 128 KiB worker stack, a 32 KiB fetch stack during requests, HTML, link copies, network/TLS buffers, SDK decoder memory, allocator overhead, the UI and about 42 KiB when the optional site store is allocated.
 
 * The renderer has a 6 MiB allocation budget per document. A failed allocation discards the page engine and tries text. The worker owns the engine and all its mutable state. Closing waits for worker and network cleanup before the installed module is unmapped.
 * The page body limit is 384 KiB. Input may be truncated. Resources over 96 KiB are rejected. Links are capped at 192 in graphics and 32 in text. History holds eight addresses.

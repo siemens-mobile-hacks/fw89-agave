@@ -3,9 +3,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include "html.h"
+#include "chunks.h"
 #include "url.h"
 
 int main(void) {
+	char wire[] = "5;id=x\r\n0\r\n\r\n\r\n2\r\nok\r\n0\r\n\r\n";
+	bool complete;
+	for (size_t n = 0; n < sizeof(wire) - 3; n++) {
+		dechunk(wire, n, &complete);
+		assert(!complete);
+	}
+	assert(dechunk(wire, strlen(wire), &complete) == 7 && complete);
+	assert(dechunk(wire, strlen(wire), NULL) == 7 && !memcmp(wire, "0\r\n\r\nok", 7));
 	struct url base, next;
 	assert(!url_parse(&base, "Example.com/news/story?q=1"));
 	assert(base.https && !strcmp(base.host, "example.com") && url_port(&base) == 443);

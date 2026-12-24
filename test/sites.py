@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Local slirp origin for the emulator test package."""
 import gzip
+import time
 from urllib.parse import parse_qs, urlsplit
 from html import escape
 import struct
@@ -76,7 +77,14 @@ class Site(BaseHTTPRequestHandler):
             self.echo(urlsplit(self.path).query)
             return
         if self.path == "/":
+            if not getattr(self.server, "dropped", False):
+                # Exercise one empty GET before returning the long header.
+                self.server.dropped = True
+                self.close_connection = True
+                return
             self.send_response(302)
+            # Wikipedia sends more than 8 KiB before the blank line.
+            self.send_header("X-Wide", "a" * 9216)
             self.send_header("Location", "/wide")
             self.end_headers()
             return
@@ -91,6 +99,13 @@ class Site(BaseHTTPRequestHandler):
         if self.path == "/forms":
             self.send_header("Set-Cookie", "sample=ok; Max-Age=3600; Path=/; HttpOnly")
         self.send_header("Content-Encoding", "gzip")
+        if self.path == "/wide":
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n0\r\n\r\n")
+            self.wfile.flush()
+            time.sleep(65)  # Longer than the client's idle timeout.
+            return
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

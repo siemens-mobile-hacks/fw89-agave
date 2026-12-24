@@ -13,7 +13,7 @@ static voidpf zalloc_local(voidpf arg, uInt n, uInt s) {
 static void zfree_local(voidpf arg, voidpf p) {
 	free(p);
 }
-static int unpack(struct fetch_result *r) {
+int fetch_unpack(struct fetch_result *r) {
 	if (r->unsupported)
 		return -ENOTSUP;
 	if (!r->gzip)
@@ -34,6 +34,9 @@ static int unpack(struct fetch_result *r) {
 			r->body = buf;
 			r->len = z.total_out;
 			buf[r->len] = 0;
+			char *small = realloc(buf, r->len + 1);
+			if (small)
+				r->body = small;
 			r->truncated |= code != Z_STREAM_END;
 			err = 0;
 		} else {
@@ -51,7 +54,8 @@ int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t res
 	bool sub = resource_budget_ms != 0;
 	uint32_t start = page_ms();
 	bool post = !sub && p->post;
-	for (int i = 0; i < 6; i++) {
+	bool retried = false;
+	for (int i = 0; i < 6;) {
 		if (sub && !same_origin(&p->origin, u))
 			return -EPERM;
 		if (p->cancel || p->stop)
@@ -85,11 +89,19 @@ int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t res
 		err = fetch_finish(f, r);
 		if (err)
 			return err;
+		// A peer may close right after the TLS handshake. Retry a single
+		// top-level GET only when there was no response at all.
+		if (!sub && !p->post && !retried && !r->status && !r->len) {
+			retried = true;
+			free(r->body);
+			memset(r, 0, sizeof(*r));
+			continue;
+		}
 		if (p->site_data)
 			for (unsigned j = 0; j < r->cookie_count; j++)
 				sites_set(u, r->cookies[j]);
 		if (r->status < 300 || r->status >= 400)
-			return unpack(r);
+			return fetch_unpack(r);
 		struct url next;
 		if (!r->location[0] || r->location_long || url_join(&next, u, r->location) < 0)
 			return -EINVAL;
@@ -100,6 +112,7 @@ int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t res
 		if (post && !same_origin(u, &next))
 			return -EPERM;
 		*u = next;
+		i++;
 		free(r->body);
 		memset(r, 0, sizeof(*r));
 	}

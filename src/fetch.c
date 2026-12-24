@@ -19,8 +19,9 @@
 #include <unistd.h>
 
 #include "fetch.h"
+#include "chunks.h"
 
-#define BUFFER_INITIAL 8192
+#define BUFFER_INITIAL FETCH_HEADERS_MAX
 #define RETRY_MS       250 /* one recv wait: cancel and the timeout are checked between them */
 
 struct fetch {
@@ -383,54 +384,26 @@ static void parse_headers(struct fetch_result *res, char *buf, size_t header_len
 	}
 }
 
-/* Decodes a chunked body in place; returns its length. An incomplete chunk ends the body. */
-static size_t dechunk(char *buf, size_t len) {
-	size_t in = 0, out = 0;
-
-	while (in < len) {
-		size_t size = 0;
-		bool any = false;
-
-		while (in < len) {
-			char c = buf[in];
-			int v = c >= '0' && c <= '9'   ? c - '0'
-			        : c >= 'a' && c <= 'f' ? c - 'a' + 10
-			        : c >= 'A' && c <= 'F' ? c - 'A' + 10
-			                               : -1;
-
-			if (v < 0)
-				break;
-			if (size > (SIZE_MAX - (size_t)v) / 16)
-				return out;
-			size = size * 16 + (size_t)v;
-			in++;
-			any = true;
-		}
-		if (!any)
-			break;
-		while (in < len && buf[in] != '\n')
-			in++;
-		if (in >= len)
-			break;
-		in++;
-		if (!size)
-			break; /* the last chunk; trailers are not read */
-		if (size > len - in) {
-			memmove(buf + out, buf + in, len - in);
-			out += len - in;
-			break;
-		}
-		memmove(buf + out, buf + in, size);
-		out += size;
-		in += size;
-		if (len - in >= 2 && buf[in] == '\r' && buf[in + 1] == '\n')
-			in += 2;
-		else if (in < len && buf[in] == '\n')
-			in++;
-		else
-			break;
+// Keep the wire bytes intact until the decoder can produce a complete page
+// or the full bounded prefix. Retry at doubling intervals to bound the work.
+static bool gzip_ready(struct fetch_result *res, const char *wire) {
+	struct fetch_result probe = {.gzip = true, .len = res->len};
+	probe.body = malloc(probe.len);
+	if (!probe.body)
+		return false;
+	memcpy(probe.body, wire, probe.len);
+	if (res->chunked)
+		probe.len = dechunk(probe.body, probe.len, NULL);
+	if (fetch_unpack(&probe)) {
+		free(probe.body);
+		return false;
 	}
-	return out;
+	res->body = probe.body;
+	res->len = probe.len;
+	res->truncated = probe.truncated;
+	res->gzip = false;
+	res->chunked = false;
+	return true;
 }
 
 static void *run(void *arg) {
@@ -538,15 +511,30 @@ static void *run(void *arg) {
 	limit = FETCH_MAX + header_len + 1;
 	if (res->chunked)
 		limit = 2 * FETCH_MAX + header_len + 1;
+	size_t probe_at = 64 * 1024;
 	while (!res->no_body) {
 		set_bytes(f, res->len);
 		if (cancelled(f)) {
 			err = -ECANCELED;
 			break;
 		}
-		if (res->content_length && res->len >= res->content_length) {
+		if (res->chunked) {
+			// A keep-alive server need not close after the terminal chunk.
+			if (res->len && buf[len - 1] == '\n') {
+				bool complete;
+				dechunk(buf + header_len, res->len, &complete);
+				if (complete)
+					break;
+			}
+		} else if (res->content_length && res->len >= res->content_length) {
 			res->len = res->content_length;
 			break;
+		}
+		if (res->gzip && !res->unsupported && res->status == 200 && res->len >= probe_at &&
+		        res->len < FETCH_MAX) {
+			if (gzip_ready(res, buf + header_len))
+				goto out;
+			probe_at *= 2;
 		}
 		if (len >= cap) {
 			/* The buffer is as large as it gets: the rest of the page is dropped. */
@@ -569,7 +557,7 @@ static void *run(void *arg) {
 	if (err)
 		goto out;
 	if (res->chunked)
-		res->len = dechunk(buf + header_len, res->len);
+		res->len = dechunk(buf + header_len, res->len, NULL);
 	if (res->len >= FETCH_MAX) {
 		res->len = FETCH_MAX;
 		res->truncated = true;
@@ -631,7 +619,7 @@ fetch *fetch_start(const struct url *u, const char *post, const char *cookies, i
 	int bytes = snprintf(f->request, sizeof(f->request),
 	        "%s %s HTTP/1.1\r\n"
 	        "Host: %s%s%s\r\n"
-	        "User-Agent: FW89-Agave/1.1\r\n"
+	        "User-Agent: FW89-Agave/1.2\r\n"
 	        "Accept: text/html, text/plain;q=0.9, */*;q=0.5\r\n"
 	        "Accept-Encoding: gzip\r\n"
 	        "%s%s%s%sConnection: close\r\n\r\n%s",
