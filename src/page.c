@@ -33,7 +33,7 @@ static const char home[] =
         "<a href='https://news.ycombinator.com/'>Hacker News</a>"
         "<a href='https://lite.cnn.com/'>CNN Lite</a>"
         "<a href='https://www.wikipedia.org/'>Wikipedia</a>"
-        "<div class='help'>1 &nbsp; Fit width<br>2 / 8 &nbsp; Page up / down<br>4 / 6 &nbsp; "
+        "<div class='help'>1 &nbsp; Download link<br>2 / 8 &nbsp; Page up / down<br>4 / 6 &nbsp; "
         "Select link"
         "<br>5 &nbsp; Links<br>7 &nbsp; Text view"
         "<br>9 &nbsp; JavaScript</div>"

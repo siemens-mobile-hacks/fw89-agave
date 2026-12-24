@@ -314,7 +314,16 @@ static void library_row(fw89_screen *s, unsigned i, struct fw89_row *out) {
 static void library_build(fw89_screen *s) {
 	struct ui *u = state(s);
 	fw89_title(s, list_names[u->list]);
-	fw89_list(s, list_count(u), FW89_ROW_SINGLE, library_row, 0);
+	unsigned focus = 0;
+	if (u->list == FILES && !u->busy && u->p->focus >= 0) {
+		// Form controls are omitted from the download list.
+		for (unsigned i = 0; i < u->downloads; i++)
+			if (u->index[i] == (unsigned)u->p->focus) {
+				focus = i;
+				break;
+			}
+	}
+	fw89_list(s, list_count(u), FW89_ROW_SINGLE, library_row, focus);
 	fw89_softkeys(s, u->list == FILES ? "Save" : "Open", FW89_ICON_GLOBE, "Back");
 }
 static void library_follow(fw89_screen *s, unsigned i) {
@@ -553,7 +562,7 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 			return true;
 		}
 		if (d == 1 || d == 5 || d == 7 || d == 9) {
-			option(s, d == 1 ? 2 : d == 5 ? 1 : d == 7 ? 3 : 4);
+			option(s, d == 1 ? 14 : d == 5 ? 1 : d == 7 ? 3 : 4);
 			return true;
 		}
 	}
@@ -600,6 +609,7 @@ static int create(fw89_app *app) {
 	u->app = app;
 	u->p = p;
 	p->fit = true;
+	p->script = true;
 	p->focus = -1;
 	fw89_app_set_data(app, u);
 	strcpy(u->caption, "Agave");
@@ -656,5 +666,5 @@ const struct fw89_app_def agave_app = {.id = "agave",
         .pause = pause_app,
         .resume = resume_app,
         .open = launch};
-FW89_UI_APP("agave", "1.4", agave_app);
+FW89_UI_APP("agave", "1.5", agave_app);
 FW89_TITLE("Agave");

@@ -86,8 +86,8 @@ for key in keys:
     if 'agave: failed' in data:
         raise RuntimeError('Load failed for ' + stem)
     if key == '1' and 'agave: paint' in data:
-        js = capture(stem + '-js', press('9'), base)
-        if 'js=1' not in js and 'agave: reader' not in js:
+        disabled = capture(stem + '-no-js', press('9'), base)
+        if 'js=0' not in disabled and 'agave: reader' not in disabled:
             raise RuntimeError('JavaScript toggle failed')
         press('9')
         time.sleep(4)

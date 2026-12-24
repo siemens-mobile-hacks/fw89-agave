@@ -2,14 +2,14 @@
 
 Agave as an installable FW89 keypad browser. It connects directly over HTTP or HTTPS. Rendering, text extraction, image decoding and optional JavaScript all run on the phone.
 
-**agave.pkg89** installs Agave 1.4 with QuickJS. In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
+**agave.pkg89** installs Agave 1.5 with QuickJS. In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
 
 ## Controls
 
 | Key | Action |
 | --- | --- |
 | 0 | Edit the address. A bare host uses HTTPS. |
-| 1 | Switch between Fit width and Original layout. |
+| 1 | Open Download link with the focused link highlighted. |
 | Up / Down | Scroll vertically. |
 | Left / Right | Select links in Fit width, pan in Original layout. |
 | 2 / 8 | Previous / next screen, or previous / next text chunk in the reader. |
@@ -18,21 +18,21 @@ Agave as an installable FW89 keypad browser. It connects directly over HTTP or H
 | Center | Open the selected item, edit a field, cycle a select box or press a button. With no selection, show the link list. |
 | 5 | Show the link list, including in the text reader. |
 | 7 | Toggle full text. From automatic reader mode this reveals the header and earlier links. |
-| 9 | Toggle JavaScript. |
+| 9 | Toggle JavaScript, also available in Options. |
 | Left softkey | Options, including Load resources, Reload, Home and Close. |
 | Right softkey | Stop, Back or Exit. Back fetches the previous address again. |
 
-Fit width is on by default. If the main landmark starts a screen or more below the top, Agave scrolls to it and lists its links first. Scroll up to reach the header. It stacks table cells, wraps long strings, removes fixed widths and disables sideways navigation. If the result still exceeds the panel width, Agave uses the native text reader. Original layout restores the site's dimensions. Changing rendering options rebuilds the current document from its downloaded bytes and can rerun enabled scripts and resource requests.
+Fit width is on by default. Choose **Options → Original layout** or **Options → Fit width** to switch. If the main landmark starts a screen or more below the top, Agave scrolls to it and lists its links first. Scroll up to reach the header. It stacks table cells, wraps long strings, removes fixed widths and disables sideways navigation. If the result still exceeds the panel width, Agave uses the native text reader. Original layout restores the site's dimensions. Changing rendering options rebuilds the current document from its downloaded bytes and can rerun enabled scripts and resource requests.
 
 With Fit width, scripts off and resources off, Agave removes inline scripts, templates, SVG and large inline stylesheets from the rendering copy of pages of at least 8 KiB. A blank initial viewport triggers text mode. Automatic text starts at the main landmark where available. Press 7 to see the full retained text and again to restore the automatic choice. A title alone may be all the site supplies.
 
-Scripts, site resources and site data start off. **Load resources** allows up to six same-origin CSS, image or script requests. Scripts also require key 9. The firmware decoder supplies a bounded RGB565 first frame for supported images. HTTPS redirects to HTTP are refused.
+**JavaScript starts on** each time you launch Agave. Choose **Options → Disable JavaScript** or press **9** to turn it off for the session. Choose **Options → Enable JavaScript** or press **9** again to restore it. Site resources and site data start off. **Load resources** allows up to six same-origin CSS, image or script requests. External scripts require both JavaScript and Load resources. The firmware decoder supplies a bounded RGB565 first frame for supported images. HTTPS redirects to HTTP are refused.
 
 ### Files and images
 
 The left softkey opens Options. Saved files appear in **Files → Phone → Downloads** (`/data/Downloads`). Agave chooses a name from the final URL and adds a number when the file already exists. It never launches a downloaded program. The transfer runs on a worker thread. Use Stop to cancel.
 
-* **Download link** lists the current page’s links. Choose one to save it directly. **Download URL** opens an address editor. Opening a normal link to an attachment or unsupported binary response also offers Save. Confirming this prompt makes a fresh GET.
+* Press **1** or choose **Options → Download link** to list the current page’s links. The list starts on the focused link, or at the first link when none is selected. Choose one to save it directly. **Download URL** opens an address editor. Opening a normal link to an attachment or unsupported binary response also offers Save. Confirming this prompt makes a fresh GET.
 * **Save HTML** writes the retained HTML before reflow, independent of changes made by scripts. The file contains no bundled images, stylesheets or scripts from other requests. **Save partial HTML** warns that a page hit the limit or that the decoder skipped inline data. Use **Download URL** to try a full source transfer. Plain text pages have **Save text**.
 * **Images** lists up to 32 HTTP(S) image references in the downloaded markup. Choose one to fetch it explicitly and preview its first frame at screen size. **Save image** stores the original file bytes, including the other frames, without rescaling. Direct HTTP(S) image URLs also open in the viewer. Back fetches the previous page. **Load resources** is the separate option for automatic inline images.
 * Downloads request identity encoding and stream through a bounded receive buffer to a temporary file. Agave commits the completed file after checking the transfer framing. Free phone storage and the filesystem limit file size. Responses that insist on gzip use the bounded page decoder. Truncated or shortened downloads are rejected. Image preview also uses the 384 KiB page limit. Choose **Download link** for larger pictures.
@@ -47,7 +47,7 @@ The lists are local, unencrypted files under `/data/fw89var/apps`. Addresses can
 
 Use 4 and 6 to focus fields and Center to edit. Password fields use the firmware secret editor. Press 3 on a field or activate a submit button. Agave uses the DOM form encoder, including hidden fields. Same-origin GET and URL-encoded POST are supported. Form bodies have a 4 KiB limit. Multipart uploads and cross-origin submissions are blocked. Back and Reload use GET and never replay a POST.
 
-Press 9 to enable JavaScript. **Load resources** also permits scripts to make same-origin GET requests using a limited fetch API with status, ok, text() and json(). These share the six-resource allowance and 30-second aggregate wait budget. The network work runs on the page worker and can delay scripts. JavaScript timers receive up to 30 idle dispatches at roughly one-second intervals after loading. They pause when the app leaves the foreground. There is no continuously running background service.
+**Load resources** also permits scripts to make same-origin GET requests using a limited fetch API with status, ok, text() and json(). These share the six-resource allowance and 30-second aggregate wait budget. The network work runs on the page worker and can delay scripts. JavaScript timers receive up to 30 idle dispatches at roughly one-second intervals after loading. They pause when the app leaves the foreground. There is no continuously running background service.
 
 **Allow site data** opts into cookies and JavaScript localStorage methods. Enable it before loading a site to accept cookies from its response. Settings reset at launch. After reopening the browser, enable site data again to use stored values. **Clear site data** removes the saved values for every origin and disables saving. The firmware stores this data unencrypted in the shared app directory. Avoid sensitive accounts.
 
@@ -56,7 +56,7 @@ Press 9 to enable JavaScript. **Load resources** also permits scripts to make sa
 
 ## Live site tests
 
-The 1.4 release archive includes the feature gallery in features/index.html and the 1.4 test results in features/RESULTS.md. See [50-site survey](POPULAR.md) for 1.3 measurements and [earlier live tests](LIVE.md) for the 1.2 results. Open popular/index.html in the bundle to compare native screenshots. For extended GPRS use, build FW89 with commit `c03cbe4ab` on `fw89-agave-sdk`. This fixes a receive buffer leak in the firmware. Installing the app alone leaves the original modem code in place. The SDK ABI is unchanged.
+The 1.5 release archive includes the latest controls verification in controls/, plus the feature gallery in features/index.html and the 1.4 test results in features/RESULTS.md. See [50-site survey](POPULAR.md) for 1.3 measurements and [earlier live tests](LIVE.md) for the 1.2 results. Open popular/index.html in the bundle to compare native screenshots. For extended GPRS use, build FW89 with commit `c03cbe4ab` on `fw89-agave-sdk`. This fixes a receive buffer leak in the firmware. Installing the app alone leaves the original modem code in place. The SDK ABI is unchanged.
 
 ## Build
 
@@ -94,7 +94,7 @@ python3 test/popular.py el71 tmp/survey-new $(seq -w 1 50)
 
 To isolate layout from the network, build the target build/offline.pkg89. For each case, place three ASCII digits for the HTTP status followed immediately by a gzip stream of the HTML in a file such as 48.gz. Include the files in the emulator data directory with the firmware flash options --no-samples --data-dir. Launch the offline build and pass the available IDs to test/popular.py. It uses the same document decoder and disables network access for page loads. The archive excludes the captured site bodies.
 
-For public site tests, build Agave with test-only home screen shortcuts. The test loads the URLs in `test/live.h` directly. Use the same commands with s75. Use one digit for a single site. Set SCROLL=22 for extra article captures. The Google Search test also enables JS on the same response. A redirect or challenge can produce HTTP 200, so inspect the pictures.
+For public site tests, build Agave with test-only home screen shortcuts. The test loads the URLs in `test/live.h` directly. Use the same commands with s75. Use one digit for a single site. Set SCROLL=22 for extra article captures. The Google Search test also disables JavaScript on the same response. A redirect or challenge can produce HTTP 200, so inspect the pictures.
 
 ```sh
 make -j8 FW89="$FW" build/live.pkg89
@@ -102,7 +102,7 @@ PACKAGE="$PWD/build/live.pkg89" bash test/boot.sh el71
 python3 test/live.py el71 tmp/live 123456789
 ```
 
-For the 1.4 file and library suite, start `AGAVE_FILES=1 python3 test/sites.py` in another terminal. Use a fresh emulator data partition. Run the following from the project directory and repeat with s75. The fixture reads back saved files on the device and compares their lengths and CRC32 checksums with the server fixtures in the test driver.
+For the file and library suite, start `AGAVE_FILES=1 python3 test/sites.py` in another terminal. Use a fresh emulator data partition. Run the following from the project directory and repeat with s75. The fixture reads back saved files on the device and compares their lengths and CRC32 checksums with the server fixtures in the test driver.
 
 ```sh
 mkdir -p tmp/features
@@ -132,8 +132,8 @@ Measured on the EL71 and S75 emulators with the default installed apps. Sizes in
 
 | Measurement | Agave |
 | --- | ---: |
-| pkg89 download | 1,669,644 |
-| Installed code reported by FW89 | 2,575,476 |
+| pkg89 download | 1,669,755 |
+| Installed code reported by FW89 | 2,575,564 |
 | ELF .data + .bss | 28,064 |
 
 In the 1.1 fixture tests, the wide page without subresources peaked at 644,714 bytes of tracked renderer allocations on EL71 with scripts disabled and 719,280 with scripts enabled. S75 measured 643,135 and 717,701. At first paint with scripts, CSS and PNG the figures were 875,942 and 874,363 bytes respectively. These peaks include the renderer's allocation headers. Additional costs include two RGB565 surfaces (236,160 bytes on EL71 and 67,584 on S75), a 128 KiB worker stack, a 32 KiB fetch stack during requests, HTML, link copies, network/TLS buffers, SDK decoder memory, allocator overhead, the UI and about 42 KiB when the optional site store is allocated.
@@ -141,5 +141,5 @@ In the 1.1 fixture tests, the wide page without subresources peaked at 644,714 b
 * The renderer has a 6 MiB allocation budget per document. A failed allocation discards the page engine and tries text. The worker owns the engine and all its mutable state. Closing waits for worker and network cleanup before the installed module is unmapped.
 * The retained body limit is 384 KiB. Input may be truncated. For gzip HTML, the decoder can skip oversized inline scripts or styles crossing that boundary and process up to 2.25 MiB per decode attempt. These shortened documents stay in the text reader even if scripts are enabled. Resources over 96 KiB are rejected. Links are capped at 192 in graphics and 32 in text. The Back stack holds eight addresses.
 * QuickJS uses a 1 MiB heap limit and a 56 KiB stack limit. Its interrupt handler checks a 2.5 second rendering deadline excluding resource waits. This is a cooperative check. Each idle dispatch has a separate 250 ms interrupt deadline.
-* This is an experimental browser. Sites requiring modern web APIs, cross-origin resources, extensive live updates, streaming or service workers may render incompletely or fail. Font coverage is limited. The native engine shares firmware memory and has no browser process sandbox. Use trusted pages and keep scripts off for ordinary reading.
+* This is an experimental browser. Sites requiring modern web APIs, cross-origin resources, extensive live updates, streaming or service workers may render incompletely or fail. Font coverage is limited. The native engine shares firmware memory and has no browser process sandbox. Use trusted pages. Disable JavaScript in Options to reduce memory use and allow the lightweight layout fallback.
 * Verification used EL71 and S75 emulators, including packages installed through Files and packages preinstalled during flash creation. No physical phone was available for verification.
