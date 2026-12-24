@@ -82,6 +82,11 @@ static int transfer(const char *bytes, bool chunked, bool cancel) {
 	char buf[19];
 	uint32_t last = now_ms();
 	int result = stream_file(&f, pair[0], buf, sizeof(buf), 0, &last);
+	if (!result) {
+		assert(f.p.total == (chunked ? 0 : 512 * 1024));
+		assert(f.p.bytes == (chunked ? 5 : 512 * 1024));
+		assert(!strcmp(f.p.filename, chunked ? "test-1.bin" : "test.bin"));
+	}
 	close(pair[0]);
 	if (!bytes)
 		pthread_join(thread, NULL);

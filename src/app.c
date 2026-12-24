@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "browser.h"
+#include "net.h"
 #ifdef AGAVE_LIVE_TEST
 #include "../test/live.h"
 #endif
@@ -24,6 +24,10 @@ struct ui {
 	fw89_app *app;
 	fw89_screen *screen;
 	struct page *p;
+	bool downloading;
+	struct fetch_progress transfer;
+	uint32_t started;
+	fw89_el file, phase, bar, amount, rate, eta;
 	bool busy, reading, ticking, paused, overlay, deferred;
 	unsigned idle, editing;
 	struct fw89_key queued;
@@ -41,10 +45,100 @@ struct ui {
 static struct ui *state(fw89_screen *s) {
 	return fw89_app_data(fw89_screen_app(s));
 }
+static void size_text(char *buf, uint32_t bytes) {
+	unsigned unit = 0;
+	static const char *units[] = {"B", "KiB", "MiB", "GiB"};
+	uint32_t scale = 1;
+	while (bytes / scale >= 1024 && unit < 3) {
+		scale *= 1024;
+		unit++;
+	}
+	unsigned n = bytes / scale;
+	if (unit && n < 10)
+		snprintf(buf, 16, "%u.%u %s", n, (unsigned)((uint64_t)(bytes % scale) * 10 / scale),
+		        units[unit]);
+	else
+		snprintf(buf, 16, "%u %s", n, units[unit]);
+}
+
+static void transfer_update(struct ui *u) {
+	fw89_screen *s = u->screen;
+	const struct fetch_progress *f = &u->transfer;
+	char got[16], total[16], rate[16], detail[48], label[40];
+	unsigned percent = 0;
+	size_text(got, f->bytes);
+	if (f->total) {
+		percent = f->bytes >= f->total ? 100 : (uint64_t)f->bytes * 100 / f->total;
+		size_text(total, f->total);
+		snprintf(detail, sizeof(detail), "%s / %s", got, total);
+	} else {
+		snprintf(detail, sizeof(detail), "%s received", got);
+	}
+	fw89_el_set_text(s, u->amount, detail);
+	fw89_el_set_value(s, u->bar, percent);
+	fw89_el_set_hidden(s, u->bar, !f->total);
+	if (*f->filename)
+		fw89_el_set_text(s, u->file, f->filename);
+
+	uint32_t elapsed = page_ms() - u->started;
+	unsigned speed = elapsed >= 500 ? (uint64_t)f->bytes * 1000 / elapsed : 0;
+	if (u->p->cancel)
+		strcpy(label, "Cancelling");
+	else if (percent == 100 || f->finished)
+		strcpy(label, "Saving");
+	else if (f->total)
+		snprintf(label, sizeof(label), "%u%%", percent);
+	else if (f->bytes)
+		snprintf(label, sizeof(label), "Receiving%.*s", (int)(elapsed / 400 % 4), "...");
+	else
+		snprintf(label, sizeof(label), "%.39s", u->caption);
+	fw89_el_set_text(s, u->phase, label);
+	detail[0] = 0;
+	if (speed) {
+		size_text(rate, speed);
+		snprintf(detail, sizeof(detail), "%s/s", rate);
+	}
+	fw89_el_set_text(s, u->rate, detail);
+	detail[0] = 0;
+	if (speed && f->total > f->bytes) {
+		unsigned left = 1 + (f->total - f->bytes - 1) / speed;
+		if (left >= 3600)
+			snprintf(detail, sizeof(detail), "%u h %u min left", left / 3600, left / 60 % 60);
+		else
+			snprintf(detail, sizeof(detail), "%u:%02u left", left / 60, left % 60);
+	}
+	fw89_el_set_text(s, u->eta, detail);
+}
+
+static void transfer_build(fw89_screen *s, struct ui *u) {
+	fw89_screen_style(s, 0);
+	fw89_title(s, "Download");
+	bool large = u->p->h >= 220;
+	fw89_panel(s, FW89_GAP_0);
+	fw89_el box = fw89_el_box(
+	        s, FW89_EL_ROOT, FW89_EL_FILL | FW89_EL_CENTER, large ? FW89_GAP_M : FW89_GAP_XS);
+	if (large)
+		fw89_el_icon(s, box, 0, FW89_ICON_FOLDER_OPEN, FW89_ICONSIZE_HERO, FW89_C_ACCENT);
+	u->file = fw89_el_text(
+	        s, box, FW89_EL_CENTER | FW89_EL_DATA, FW89_TEXT_BODY_STRONG, FW89_C_TEXT, "Downloads");
+	u->phase = fw89_el_text(s, box, FW89_EL_CENTER, large ? FW89_TEXT_TITLE : FW89_TEXT_BODY_STRONG,
+	        FW89_C_ACCENT, "");
+	u->bar = fw89_el_bar(s, box, FW89_EL_FILL, 0, 0, 100);
+	u->amount = fw89_el_text(s, box, FW89_EL_CENTER, FW89_TEXT_CAPTION, FW89_C_TEXT, "");
+	u->rate = fw89_el_text(s, box, FW89_EL_CENTER, FW89_TEXT_CAPTION, FW89_C_TEXT2, "");
+	u->eta = fw89_el_text(s, box, FW89_EL_CENTER, FW89_TEXT_CAPTION, FW89_C_TEXT2, "");
+	fw89_softkeys(s, NULL, 0, "Cancel");
+	transfer_update(u);
+}
+
 static void build(fw89_screen *s) {
 	struct ui *u = state(s);
 	struct page *p = u->p;
 	u->overlay = false;
+	if (u->downloading) {
+		transfer_build(s, u);
+		return;
+	}
 	fw89_screen_style(s, FW89_SCREEN_NO_PAD);
 	fw89_title_data(s, u->caption);
 	if (!p->w)
@@ -87,13 +181,19 @@ static void submit(struct ui *u, enum command cmd, int dx, int dy) {
 	p->cancel = false;
 	p->status[0] = 0;
 	u->busy = true;
+	if (cmd == DOWNLOAD) {
+		u->downloading = true;
+		u->started = page_ms();
+		u->transfer = p->transfer = (struct fetch_progress){0};
+	}
 	u->ticking = cmd == TICK;
 	u->idle = 0;
 	pthread_cond_signal(&p->ready);
 	pthread_mutex_unlock(&p->lock);
 	if (cmd == OPEN || cmd == RENDER || cmd == DOWNLOAD || cmd == SAVE_PAGE) {
 		snprintf(u->caption, sizeof(u->caption), "%s",
-		        cmd == OPEN     ? "Opening"
+		        cmd == DOWNLOAD ? "Starting"
+		        : cmd == OPEN   ? "Opening"
 		        : cmd == RENDER ? "Reflowing"
 		                        : "Saving");
 		fw89_screen_rebuild(u->screen);
@@ -140,7 +240,18 @@ static void poll_page(void *ctx) {
 		refresh = false;
 	if (refresh)
 		snprintf(u->caption, sizeof(u->caption), "%s", p->status);
+	if (u->downloading && !done) {
+		if (!u->transfer.bytes && p->transfer.bytes) {
+			u->started = page_ms();
+			printf("agave: download started total=%u\n", (unsigned)p->transfer.total);
+		}
+		u->transfer = p->transfer;
+		pthread_mutex_unlock(&p->lock);
+		transfer_update(u);
+		return;
+	}
 	if (done) {
+		u->downloading = false;
 		u->busy = false;
 		u->ticking = false;
 		u->reading = p->text != NULL;
@@ -666,5 +777,5 @@ const struct fw89_app_def agave_app = {.id = "agave",
         .pause = pause_app,
         .resume = resume_app,
         .open = launch};
-FW89_UI_APP("agave", "1.5", agave_app);
+FW89_UI_APP("agave", "1.6", agave_app);
 FW89_TITLE("Agave");

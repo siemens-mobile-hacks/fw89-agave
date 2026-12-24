@@ -2,6 +2,7 @@
 #pragma once
 #include "sites.h"
 #include "library.h"
+#include "fetch.h"
 #include "html.h"
 #include <stdint.h>
 #include <pthread.h>
@@ -33,6 +34,7 @@ struct page {
 	pthread_cond_t ready;
 	atomic_bool stop, cancel;
 	enum command cmd;
+	struct fetch_progress transfer;
 	int w, h, dx, dy, focus, x, y;
 	bool fit, script, resources, plain, changed, raw, loaded, shortened;
 	char requested[URL_MAX + 1], address[URL_MAX + 1], status[96], title[64];

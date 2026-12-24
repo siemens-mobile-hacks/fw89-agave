@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Run after boot.sh with the fixture package and AGAVE_FILES=1 test/sites.py running."""
+"""Run after boot.sh with the fixture package and AGAVE_FILES=1 or AGAVE_PROGRESS=1 test/sites.py running."""
 import os
 from pathlib import Path
 import re
@@ -60,6 +60,24 @@ def menu(i, pattern, shot=None):
 sample = b"a\0b" + bytes(range(256))*4
 time.sleep(1)
 step("6", "agave: paint")
+if os.getenv("AGAVE_PROGRESS"):
+    step("kp_enter", "agave: paint .*links=2")
+    data = bytes(range(256)) * 32
+    for name_on_disk, shot in [("manual.pdf", "cancel"), ("manual.pdf", "progress"),
+                               ("stream.bin", "unknown")]:
+        if shot != "progress":
+            step("6", "agave: paint .*links=2")
+        step("1", "agave: list Download link count=2")
+        total = 0 if shot == "unknown" else len(data)
+        step("kp_enter", f"agave: download started total={total}")
+        time.sleep(2)
+        emu("shot", str((out / (board + "-" + shot + ".png")).resolve()))
+        if shot == "cancel":
+            step("f2", "agave: save failed -125", "cancelled")
+        else:
+            step("", saved(data, name_on_disk), shot + "-saved")
+    sys.exit(0)
+
 step("kp_enter", "agave: paint .*links=3", "page")
 menu(10, "agave: bookmarks 1 err=0", "added")
 menu(13, saved(PAGES["/gallery"].encode(), "10.0.2.2.html"), "html")

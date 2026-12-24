@@ -23,6 +23,7 @@ def swatch():
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PAGES = {
+    "/progress": '<a href="/manual.pdf">Manual</a><p><a href="/stream.bin">Stream</a>',
     "/gallery": """<h1>Agave files</h1><img src="/mark.png" alt="Swatch">
         <p><a href="/sample.bin">Download sample</a></p>
         <p><a href="/broken.bin">Incomplete file</a></p>
@@ -78,6 +79,27 @@ class Site(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_GET(self):
+        if self.path == "/" and os.getenv("AGAVE_PROGRESS"):
+            self.path = "/progress"
+        if self.path in ("/manual.pdf", "/stream.bin"):
+            chunked = self.path == "/stream.bin"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            if chunked:
+                self.send_header("Transfer-Encoding", "chunked")
+            else:
+                self.send_header("Content-Length", str(16 * 512))
+            self.end_headers()
+            block = bytes(range(256)) * 2
+            try:
+                for _ in range(16):
+                    self.wfile.write(b"200\r\n" + block + b"\r\n" if chunked else block)
+                    time.sleep(.45)
+                if chunked:
+                    self.wfile.write(b"0\r\n\r\n")
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # Cancel
+            return
         if self.path in ("/sample.bin", "/broken.bin"):
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")

@@ -33,9 +33,10 @@ enum fetch_state {
 };
 
 struct fetch_progress {
-	uint8_t state;  /* enum fetch_state */
-	uint32_t bytes; /* body bytes so far */
-	uint32_t total; /* Content-Length, 0 for none or chunked */
+	char filename[OUTPUT_MAX]; /* actual destination basename, including collision suffix */
+	uint8_t state;             /* enum fetch_state */
+	uint32_t bytes;            /* body bytes so far */
+	uint32_t total;            /* Content-Length, 0 for none or chunked */
 	bool finished;
 };
 

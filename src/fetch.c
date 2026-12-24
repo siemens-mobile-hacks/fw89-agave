@@ -428,6 +428,10 @@ static int stream_file(struct fetch *f, int fd, char *buf, size_t cap, size_t le
 	int err = output_begin(&out, &f->url, NULL);
 	if (err)
 		return err;
+	pthread_mutex_lock(&f->lock);
+	strcpy(f->p.filename, strrchr(out.path, '/') + 1);
+	f->p.total = r->has_length && !r->chunked ? r->content_length : 0;
+	pthread_mutex_unlock(&f->lock);
 	uint32_t left = r->content_length;
 	enum {
 		SIZE,
@@ -624,7 +628,7 @@ static void *run(void *arg) {
 		memset(res, 0, sizeof(*res));
 	}
 	pthread_mutex_lock(&f->lock);
-	f->p.total = res->content_length > FETCH_MAX ? 0 : res->content_length;
+	f->p.total = res->chunked || res->content_length > FETCH_MAX ? 0 : res->content_length;
 	pthread_mutex_unlock(&f->lock);
 	res->len = res->no_body ? 0 : len - header_len;
 	// A normal link to a file needs an explicit Save before we fetch its body.
@@ -765,7 +769,7 @@ fetch *fetch_start(const struct url *u, const char *post, const char *cookies, e
 	int bytes = snprintf(f->request, sizeof(f->request),
 	        "%s %s HTTP/1.1\r\n"
 	        "Host: %s%s%s\r\n"
-	        "User-Agent: FW89-Agave/1.5\r\n"
+	        "User-Agent: FW89-Agave/1.6\r\n"
 	        "Accept: text/html, text/plain;q=0.9, */*;q=0.5\r\n"
 	        "Accept-Encoding: %s\r\n"
 	        "%s%s%s%sConnection: close\r\n\r\n%s",

@@ -135,7 +135,12 @@ int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t res
 			if (!sub) {
 				static const char *steps[] = {
 				        "Resolving", "Connecting", "Securing", "Requesting", "Loading"};
-				if (state.bytes)
+				if (p->cmd == DOWNLOAD) {
+					pthread_mutex_lock(&p->lock);
+					p->transfer = state;
+					snprintf(p->status, sizeof(p->status), "%s", steps[state.state]);
+					pthread_mutex_unlock(&p->lock);
+				} else if (state.bytes)
 					status(p, "Loading %lu KB", (unsigned long)(state.bytes / 1024));
 				else
 					status(p, "%s", steps[state.state]);
