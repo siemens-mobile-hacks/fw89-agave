@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT
+#include <new>
+#include <stdlib.h>
+namespace std { const nothrow_t nothrow{}; }
+extern "C" void __cxa_throw_bad_array_new_length(){abort();}

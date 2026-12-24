@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "url.h"
+#include <stdint.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#define MAX_LINKS 192
+#define HOME      "agave:home"
+enum command {
+	IDLE,
+	OPEN,
+	RENDER,
+	MOVE,
+	FOCUS
+};
+struct link {
+	char *url, *label;
+	int x, y, w, h;
+};
+struct page {
+	pthread_t worker;
+	pthread_mutex_t lock;
+	pthread_cond_t ready;
+	atomic_bool stop, cancel;
+	enum command cmd;
+	int w, h, dx, dy, focus, x, y;
+	bool fit, script, resources, plain, changed, raw, loaded;
+	char requested[URL_MAX + 1], address[URL_MAX + 1], status[96], title[64];
+	uint16_t *back;
+	struct link links[MAX_LINKS];
+	int count;
+	char *html, *text, *sub;
+	size_t len;
+	struct url origin;
+};
+int worker_start(struct page *);
+void worker_close(struct page *);
+void *ag_malloc(size_t);
+void ag_free(void *);
+size_t engine_peak(void);
+void engine_begin(void);
+void engine_clear(void);
+void ag_abort(void) __attribute__((noreturn));
+#include <setjmp.h>
+extern jmp_buf escape;
