@@ -28,3 +28,7 @@ hook("loader/FrameLoader.cpp", "ASSERT(formData.get());",
 hook("bindings/qjs/qjs_script.cpp", "Window::storeWindow(window);",
      'extern "C" void ag_storage(void*);',
      '    if (m_frame == m_frame->page()->mainFrame()) ag_storage(m_context);')
+hook("page/FrameView.cpp", "Element* elt = m_frame->document()->ownerElement();",
+     '// FW89: hidden or detached frames may have an owner without a renderer.',
+     '''    if (!elt->renderer() || !elt->document()->view())
+        return clipRect;''')

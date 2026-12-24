@@ -388,6 +388,7 @@ static void parse_headers(struct fetch_result *res, char *buf, size_t header_len
 // or the full bounded prefix. Retry at doubling intervals to bound the work.
 static bool gzip_ready(struct fetch_result *res, const char *wire) {
 	struct fetch_result probe = {.gzip = true, .len = res->len};
+	memcpy(probe.content_type, res->content_type, sizeof(probe.content_type));
 	probe.body = malloc(probe.len);
 	if (!probe.body)
 		return false;
@@ -401,6 +402,7 @@ static bool gzip_ready(struct fetch_result *res, const char *wire) {
 	res->body = probe.body;
 	res->len = probe.len;
 	res->truncated = probe.truncated;
+	res->shortened = probe.shortened;
 	res->gzip = false;
 	res->chunked = false;
 	return true;
@@ -619,7 +621,7 @@ fetch *fetch_start(const struct url *u, const char *post, const char *cookies, i
 	int bytes = snprintf(f->request, sizeof(f->request),
 	        "%s %s HTTP/1.1\r\n"
 	        "Host: %s%s%s\r\n"
-	        "User-Agent: FW89-Agave/1.2\r\n"
+	        "User-Agent: FW89-Agave/1.3\r\n"
 	        "Accept: text/html, text/plain;q=0.9, */*;q=0.5\r\n"
 	        "Accept-Encoding: gzip\r\n"
 	        "%s%s%s%sConnection: close\r\n\r\n%s",

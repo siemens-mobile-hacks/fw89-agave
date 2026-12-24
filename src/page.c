@@ -2,6 +2,7 @@
 #include "net.h"
 #include <fw89/picture.h>
 #include "html.h"
+#include "compact.h"
 #include "macross.h"
 #include <errno.h>
 #include <stdarg.h>
@@ -201,7 +202,8 @@ static int resource(const char *url, const char **bytes, const char **mime, int 
 	uint32_t elapsed = page_ms() - before;
 	until += elapsed;
 	resource_time += elapsed;
-	if (err || (!http && r.status != 200) || !r.body || r.truncated || r.len > 96 * 1024) {
+	if (err || (!http && r.status != 200) || !r.body || r.truncated || r.shortened ||
+	        r.len > 96 * 1024) {
 		free(r.body);
 		return -1;
 	}
@@ -254,16 +256,34 @@ static void reader(struct page *p, const char *reason) {
 		return;
 	}
 	struct html_links *links = calloc(1, sizeof(*links));
-	p->text = html_to_text(p->html, p->len, &p->origin, links, NULL, NULL);
+	size_t start = p->fit && !p->plain ? main_start(p->html, p->len) : 0;
+	p->text = html_to_text(p->html + start, p->len - start, &p->origin, links, NULL, NULL);
+	if (start && (!p->text || !*p->text)) {
+		free(p->text);
+		p->text = html_to_text(p->html, p->len, &p->origin, links, NULL, NULL);
+	}
 	if (links) {
 		for (unsigned i = 0; i < links->count; i++)
 			page_link(links->link[i].url, NULL, 0, 0, 0, 0);
 		free(links);
 	}
-	if (!p->text || !*p->text)
+	if (!p->text || !*p->text) {
+		free(p->text);
+		p->text = strdup("No readable HTML. This site may require JavaScript.");
 		status(p, "No readable text");
-	else
+	} else {
+		if (!p->count && !strchr(p->text, '\n') && strlen(p->text) < 100 &&
+		        !strcmp(reason, "Text: empty layout")) {
+			char *notice = malloc(180);
+			if (notice) {
+				snprintf(notice, 180, "%s\n\nLimited content. This site may require JavaScript.",
+				        p->text);
+				free(p->text);
+				p->text = notice;
+			}
+		}
 		status(p, "%s", reason);
+	}
 	printf("agave: reader %s\n", reason);
 }
 static bool get_page(struct page *p) {
@@ -281,13 +301,22 @@ static bool get_page(struct page *p) {
 			return false;
 		}
 		int err = download(p, &u, &r, 0);
+		if (!err && !r.len && r.status) {
+			status(p, "HTTP %d: empty reply", r.status);
+			printf("agave: failed empty status=%d\n", r.status);
+			free(r.body);
+			return false;
+		}
 		if (err || !r.body || !r.len) {
 			printf("agave: failed err=%d tls=%d status=%d\n", err, r.tls_error, r.status);
 			status(p, "%s",
-			        p->cancel       ? "Cancelled"
-			        : r.tls_error   ? "TLS failed"
-			        : err == -EPERM ? "Unsafe redirect"
-			                        : "Load failed");
+			        p->cancel           ? "Cancelled"
+			        : r.tls_error       ? "TLS failed"
+			        : err == -EPERM     ? "Unsafe redirect"
+			        : err == -ETIMEDOUT ? "Timed out"
+			        : err == -ENOTCONN  ? "Disconnected"
+			        : !err && !r.status ? "No server reply"
+			                            : "Load failed");
 			free(r.body);
 			return false;
 		}
@@ -295,6 +324,7 @@ static bool get_page(struct page *p) {
 		        strncasecmp(r.content_type, "application/xhtml+xml", 21)) {
 			free(r.body);
 			status(p, "Unsupported file");
+			printf("agave: failed unsupported status=%d\n", r.status);
 			return false;
 		}
 		url_text(&u, address, sizeof(address));
@@ -306,6 +336,7 @@ static bool get_page(struct page *p) {
 	p->raw = *r.content_type && strncasecmp(r.content_type, "text/html", 9) &&
 	         strncasecmp(r.content_type, "application/xhtml+xml", 21);
 	p->loaded = true;
+	p->shortened = r.shortened;
 	free(p->html);
 	p->html = r.body;
 	p->len = r.len;
@@ -346,6 +377,20 @@ static void paint(struct page *p) {
 	macross_view_set_position(view, p->x, p->y);
 	macross_view_get_position(view, &p->x, &p->y);
 	macross_view_update(view, &r);
+	if ((p->cmd == OPEN || p->cmd == RENDER) && p->fit && !p->script && !p->resources) {
+		// Exclude the scrollbar and page border from the blank-screen check.
+		bool blank = true;
+		for (int y = 2; blank && y < p->h - 2; y++)
+			for (int x = 2; x < p->w - 8; x++)
+				if (p->back[y * p->w + x] != p->back[2 * p->w + 2]) {
+					blank = false;
+					break;
+				}
+		if (blank) {
+			reader(p, "Text: empty layout");
+			return;
+		}
+	}
 	if (p->focus >= 0) {
 		struct link *l = &p->links[p->focus];
 		int x = bound(l->x - p->x, p->w - 1), y = bound(l->y - p->y, p->h - 1);
@@ -435,8 +480,8 @@ static void handle(struct page *p) {
 			printf("agave: plain text\n");
 			return;
 		}
-		if (p->plain) {
-			reader(p, "Text view");
+		if (p->plain || p->shortened) {
+			reader(p, p->plain ? "Text view" : "Text: large page");
 			return;
 		}
 		status(p, "Rendering");
@@ -460,9 +505,16 @@ static void handle(struct page *p) {
 			ag_abort();
 		remaining = 6;
 		resource_time = 0;
-		if (macross_view_load_html(
-		            view, p->html, !strcmp(p->address, HOME) ? "https://example.com/" : p->address))
+		// Keep the original body for toggling JS, resources or original layout.
+		char *simple = NULL;
+		if (p->fit && !p->script && !p->resources && p->len >= 8192 && strcmp(p->address, HOME)) {
+			simple = ag_malloc(p->len + 1);
+			compact_html(simple, p->html, p->len);
+		}
+		if (macross_view_load_html(view, simple ? simple : p->html,
+		            !strcmp(p->address, HOME) ? "https://example.com/" : p->address))
 			ag_abort();
+		ag_free(simple); // WebView has copied the document into SharedBuffer.
 		for (int i = 0; i < 24; i++) {
 			if (p->cancel || p->stop)
 				ag_abort();

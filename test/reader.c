@@ -34,5 +34,10 @@ int main(void) {
 	assert(text && strstr(text, "First & second") && !strstr(text, "hidden"));
 	assert(links.count == 1 && !strcmp(links.link[0].url, "https://example.com/today"));
 	free(text);
+	const char edge[] =
+	        "<script></scripture>hidden</script><template>hidden</template><img alt='A &amp; B'><";
+	text = html_to_text(edge, strlen(edge), &base, &links, NULL, NULL);
+	assert(text && !strstr(text, "hidden") && strstr(text, "[A & B]"));
+	free(text);
 	return 0;
 }

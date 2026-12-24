@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "net.h"
+#include "compact.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <strings.h>
@@ -12,6 +13,61 @@ static voidpf zalloc_local(voidpf arg, uInt n, uInt s) {
 }
 static void zfree_local(voidpf arg, voidpf p) {
 	free(p);
+}
+// Reuse the space taken by an oversized inline script or sheet. zlib keeps
+// the sliding window across calls. A shortened document is reader-only.
+static int decode(z_stream *z, char *buf, struct fetch_result *r) {
+	size_t kept = 0, start = 0;
+	const char *closing = NULL;
+	for (;;) {
+		z->next_out = (Bytef *)buf + kept;
+		size_t span = FETCH_MAX - kept;
+		size_t left = 6u * FETCH_MAX - z->total_out;
+		if (span > left)
+			span = left;
+		z->avail_out = span;
+		int code = inflate(z, Z_NO_FLUSH);
+		kept += span - z->avail_out;
+		if (code != Z_STREAM_END && code != Z_OK)
+			return -EIO;
+		if (closing) {
+			size_t n = raw_end(buf + start, kept - start, closing);
+			if (n) {
+				kept -= n;
+				memmove(buf + start, buf + start + n, kept - start);
+				closing = NULL;
+			} else {
+				// Preserve a closing delimiter split across output windows.
+				size_t tail = 64; // Include whitespace before the closing angle bracket.
+				if (kept - start > tail) {
+					memmove(buf + start, buf + kept - tail, tail);
+					kept = start + tail;
+				}
+			}
+		}
+		if (code == Z_STREAM_END)
+			break;
+		if (z->total_out >= 6u * FETCH_MAX) {
+			r->truncated = true;
+			break;
+		}
+		if (kept == FETCH_MAX) {
+			if (!strncasecmp(r->content_type, "text/html", 9))
+				start = raw_block(buf, kept, &closing);
+			if (!closing) {
+				r->truncated = true;
+				break;
+			}
+			r->shortened = true;
+			size_t tail = 64; // Include whitespace before the closing angle bracket.
+			memmove(buf + start, buf + kept - tail, tail);
+			kept = start + tail;
+		}
+		if (!z->avail_in)
+			return -EIO;
+	}
+	r->len = closing ? start : kept;
+	return 0;
 }
 int fetch_unpack(struct fetch_result *r) {
 	if (r->unsupported)
@@ -26,18 +82,15 @@ int fetch_unpack(struct fetch_result *r) {
 	if (buf) {
 		z.next_in = (Bytef *)r->body;
 		z.avail_in = r->len;
-		z.next_out = (Bytef *)buf;
-		z.avail_out = FETCH_MAX;
-		int code = inflate(&z, Z_FINISH);
-		if (code == Z_STREAM_END || (!z.avail_out && code == Z_BUF_ERROR)) {
+		if (!decode(&z, buf, r)) {
 			free(r->body);
 			r->body = buf;
-			r->len = z.total_out;
+
 			buf[r->len] = 0;
 			char *small = realloc(buf, r->len + 1);
 			if (small)
 				r->body = small;
-			r->truncated |= code != Z_STREAM_END;
+
 			err = 0;
 		} else {
 			free(buf);

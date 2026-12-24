@@ -15,11 +15,11 @@ B = build
 MODE = ON
 OUT = agave.pkg89
 endif
-OBJ = $(addprefix $(B)/,app.o page.o arena.o sites.o fetch.o net.o url.o html.o adler32.o crc32.o inflate.o inffast.o inftrees.o zutil.o)
+OBJ = $(addprefix $(B)/,app.o page.o arena.o compact.o sites.o fetch.o net.o url.o html.o adler32.o crc32.o inflate.o inffast.o inftrees.o zutil.o)
 FLAGS +=  -I$(B)/$(MODE) -I$(B)/src/include -I$(Z) -DZ_SOLO -MMD -MP -Wall
 $(OUT): $(B)/agave.elf tools/compact.py
 	python3 tools/compact.py $< $(B)/small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.2 --title Agave $(B)/small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.3 --title Agave $(B)/small.elf
 $(B)/agave.elf: $(OBJ) $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $@ $^
 $(B)/%.o: src/%.c $(B)/renderer.o
@@ -48,7 +48,7 @@ $(B)/fixture.o: src/page.c $(B)/renderer.o
 $(B)/fixture.pkg89: $(filter-out $(B)/page.o,$(OBJ)) $(B)/fixture.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/fixture.elf $^
 	python3 tools/compact.py $(B)/fixture.elf $(B)/test.elf
-	$(PKG) pkg -o $@ --name agave --version 1.2 --title Agave $(B)/test.elf
+	$(PKG) pkg -o $@ --name agave --version 1.3 --title Agave $(B)/test.elf
 -include $(B)/fixture.d
 
 .PHONY: check
@@ -58,11 +58,34 @@ check: $(OUT)
 	$(B)/reader-test
 	$(CC) -std=gnu17 -Wall -Isrc -idirafter $(SDK)/include src/url.c src/sites.c test/sites.c -o $(B)/sites-test
 	$(B)/sites-test
+	$(CC) -std=gnu17 -Wall -ffunction-sections -Wl,--gc-sections -Isrc -idirafter $(SDK)/include src/net.c src/compact.c test/compact.c -lz -o $(B)/compact-test
+	$(B)/compact-test
 
 $(B)/live.o: src/app.c test/live.h $(B)/renderer.o
 	$(PKG) cc --sdk $(SDK) $(FLAGS) -DAGAVE_LIVE_TEST -c $< -o $@
 $(B)/live.pkg89: $(filter-out $(B)/app.o,$(OBJ)) $(B)/live.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/live.elf $^
 	python3 tools/compact.py $(B)/live.elf $(B)/live-small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.2 --title Agave $(B)/live-small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.3 --title Agave $(B)/live-small.elf
 -include $(B)/live.d
+
+$(B)/popular.h: test/popular.txt
+	python3 -c 'import json,sys; print(",\n".join(map(json.dumps,sys.stdin.read().splitlines())))' < $< > $@
+$(B)/popular.o: src/app.c $(B)/popular.h $(B)/renderer.o
+	$(PKG) cc --sdk $(SDK) $(FLAGS) -I$(B) -DAGAVE_POPULAR -c $< -o $@
+$(B)/popular.pkg89: $(filter-out $(B)/app.o,$(OBJ)) $(B)/popular.o $(B)/renderer.o
+	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/popular.elf $^
+	python3 tools/compact.py $(B)/popular.elf $(B)/popular-small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.3 --title Agave $(B)/popular-small.elf
+-include $(B)/popular.d
+
+# Saved-response tests use the normal decoder, with the page's network calls replaced.
+$(B)/offline-page.o: src/page.c $(B)/renderer.o
+	$(PKG) cc --sdk $(SDK) $(FLAGS) -Ddownload=replay_download -c $< -o $@
+$(B)/offline.o: test/offline.c $(B)/popular.h $(B)/renderer.o
+	$(PKG) cc --sdk $(SDK) $(FLAGS) -Isrc -I$(B) -Ddownload=replay_download -c $< -o $@
+$(B)/offline.pkg89: $(filter-out $(B)/app.o $(B)/page.o,$(OBJ)) $(B)/popular.o $(B)/offline-page.o $(B)/offline.o $(B)/renderer.o
+	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/offline.elf $^
+	python3 tools/compact.py $(B)/offline.elf $(B)/offline-small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.3 --title Agave $(B)/offline-small.elf
+-include $(B)/offline-page.d $(B)/offline.d

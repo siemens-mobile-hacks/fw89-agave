@@ -14,7 +14,7 @@
 #include "html.h"
 
 #define LINK_LIST_MAX (HTML_LINKS_MAX * (URL_MAX + 8) + 32)
-#define SKIP_NAME_MAX 8
+#define SKIP_NAME_MAX 9
 
 struct out {
 	char *buf;
@@ -358,6 +358,7 @@ static const struct {
         {"script", TC_SKIP},
         {"style", TC_SKIP},
         {"svg", TC_SKIP},
+        {"template", TC_SKIP},
         {"title", TC_TITLE},
         {"a", TC_LINK},
         {"img", TC_IMAGE},
@@ -437,6 +438,10 @@ static size_t attribute(const char *p, size_t len, size_t i, struct attr *a) {
    at the end of the document. */
 static size_t tag(struct out *o, const char *p, size_t len, size_t i, const struct url *base,
         struct html_links *links, bool *skipping) {
+	if (i >= len) {
+		text(o, '<');
+		return len;
+	}
 	bool closing = p[i] == '/', self_closing = false;
 	size_t start, name_n;
 	struct attr href = {NULL, 0, NULL, 0}, alt = {NULL, 0, NULL, 0};
@@ -523,6 +528,7 @@ static size_t tag(struct out *o, const char *p, size_t len, size_t i, const stru
 				add_link(links, base, href.value, href.value_len, o);
 			else {
 				link_marker(o, o->link);
+				space(o);
 				o->link = 0;
 			}
 			break;
@@ -531,8 +537,12 @@ static size_t tag(struct out *o, const char *p, size_t len, size_t i, const stru
 				space(o);
 				pending(o);
 				put(o, '[');
-				for (size_t k = 0; k < alt.value_len; k++)
-					text(o, alt.value[k]);
+				for (size_t k = 0; k < alt.value_len;) {
+					if (alt.value[k] == '&')
+						k += entity(o, alt.value + k, alt.value_len - k);
+					else
+						text(o, alt.value[k++]);
+				}
 				pending(o);
 				put(o, ']');
 				o->sp = true;
@@ -571,8 +581,10 @@ char *html_to_text(const char *html, size_t len, const struct url *base, struct 
 
 		if (skipping) {
 			/* Inside script, style or svg: only the end tag matters. */
-			if (c == '<' && i + 2 + o.skip_name_n <= len && html[i + 1] == '/' &&
-			        !strncasecmp(html + i + 2, o.skip_name, o.skip_name_n)) {
+			if (c == '<' && i + 2 + o.skip_name_n < len && html[i + 1] == '/' &&
+			        !strncasecmp(html + i + 2, o.skip_name, o.skip_name_n) &&
+			        (is_space(html[i + 2 + o.skip_name_n]) || html[i + 2 + o.skip_name_n] == '>' ||
+			                html[i + 2 + o.skip_name_n] == '/')) {
 				skipping = false;
 				while (i < len && html[i] != '>')
 					i++;

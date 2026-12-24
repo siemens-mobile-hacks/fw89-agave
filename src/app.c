@@ -10,6 +10,9 @@
 #endif
 
 struct ui {
+#ifdef AGAVE_POPULAR
+	int tens;
+#endif
 	fw89_app *app;
 	fw89_screen *screen;
 	struct page *p;
@@ -247,7 +250,7 @@ static void option(fw89_screen *s, int i) {
 			fw89_toast(p->fit ? "Fit width" : "Original layout", FW89_ICON_GLOBE);
 			break;
 		case 3:
-			p->plain = !u->reading;
+			p->plain = !p->plain;
 			break;
 #ifndef AGAVE_STATIC
 		case 4:
@@ -317,6 +320,24 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 		return r != FW89_ROLE_END && r != FW89_ROLE_APP_SWITCHER;
 	}
 	if (k->type == FW89_KEY_PRESS) {
+#ifdef AGAVE_POPULAR
+		if (d >= 0 && !strcmp(u->current, HOME)) {
+			static const char *const urls[] = {
+#include "popular.h"
+			};
+			if (!u->tens) {
+				u->tens = d + 1;
+			} else {
+				unsigned id = (u->tens - 1) * 10 + d;
+				u->tens = 0;
+				if (id && id <= sizeof(urls) / sizeof(urls[0])) {
+					printf("agave: test %u\n", id);
+					open_page(u, urls[id - 1], PUSH);
+				}
+			}
+			return true;
+		}
+#endif
 #ifdef AGAVE_LIVE_TEST
 		if (d > 0 && d <= 9 && !strcmp(u->current, HOME)) {
 			open_page(u, sites[d], PUSH);
@@ -331,7 +352,10 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 		}
 		if (r == FW89_ROLE_SOFT_LEFT) {
 			const char *items[] = {"Address", "Links", p->fit ? "Original layout" : "Fit width",
-			        u->reading ? "Show graphics" : "Text view",
+			        u->reading ? (!p->plain             ? "Full text"
+			                             : p->shortened ? "Main text"
+			                                            : "Show graphics")
+			                   : "Text view",
 #ifndef AGAVE_STATIC
 			        p->script ? "Disable JavaScript" : "Enable JavaScript",
 #endif
@@ -459,5 +483,5 @@ const struct fw89_app_def agave_app = {.id = "agave",
         .pause = pause_app,
         .resume = resume_app,
         .open = launch};
-FW89_UI_APP("agave", "1.2", agave_app);
+FW89_UI_APP("agave", "1.3", agave_app);
 FW89_TITLE("Agave");

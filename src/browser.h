@@ -28,7 +28,7 @@ struct page {
 	atomic_bool stop, cancel;
 	enum command cmd;
 	int w, h, dx, dy, focus, x, y;
-	bool fit, script, resources, plain, changed, raw, loaded;
+	bool fit, script, resources, plain, changed, raw, loaded, shortened;
 	char requested[URL_MAX + 1], address[URL_MAX + 1], status[96], title[64];
 	uint16_t *back;
 	struct link links[MAX_LINKS];

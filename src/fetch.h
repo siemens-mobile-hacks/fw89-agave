@@ -48,7 +48,7 @@ struct fetch_result {
 	char content_type[48];
 	uint32_t content_length; /* the header's value, 0 for none */
 	bool chunked;
-	bool gzip, unsupported;
+	bool gzip, unsupported, shortened;
 	bool truncated;    /* more than FETCH_MAX bytes came: the body is cut */
 	bool no_body;      /* 1xx, 204, 304 or a HEAD-like answer: nothing to read */
 	int err;           /* 0, -ECANCELED, or the errno of the failure */
