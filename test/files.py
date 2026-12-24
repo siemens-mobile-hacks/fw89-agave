@@ -12,8 +12,7 @@ from sites import PAGES
 fw = Path(os.environ["FW"]).resolve()
 board = sys.argv[1]
 name = "agave-" + board
-static = os.getenv("STATIC") == "1"
-out = Path("tmp", "features-static" if static else "features")
+out = Path("tmp", "features")
 out.mkdir(parents=True, exist_ok=True)
 serial = fw / "build/run" / name / "serial.log"
 
@@ -54,8 +53,7 @@ def saved(data, suffix):
 
 
 def menu(i, pattern, shot=None):
-    # The static edition omits the JavaScript switch at position 4.
-    keys = "up " * (19 - i) if i > 9 else "down " * (i - int(static and i > 4))
+    keys = "up " * (19 - i) if i > 9 else "down " * i
     step("f1 " + keys + "kp_enter", pattern, shot)
 
 

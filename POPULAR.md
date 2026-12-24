@@ -11,7 +11,7 @@
 
 We made 184 direct loads over emulated GPRS. Each phone visited all 50 URLs with the previous renderer and the 1.3 user agent, followed by 84 targeted retests across both phones as fixes landed. The table uses the most recent live attempt that rendered a response, including error pages. If none rendered it uses the latest failure. Earlier captures are retained when a retest times out. This measures observed first-screen compatibility across builds. Server content changed between visits and some requests timed out after receiving headers. The CSV includes failed retries.
 
-**Content** means visible public text or useful topic links. **Limited** includes sign-in pages, navigation, prompts and empty first screens. **Gate/error** covers access challenges, rejected user agents and HTTP error responses. **Failed** means no usable body reached the renderer. The tests used the standard build with Fit width on and scripts, resources and site data off. They did not verify accounts, video playback, checkout or entire sites. The two-digit test shortcuts are absent from release packages.
+**Content** means visible public text or useful topic links. **Limited** includes sign-in pages, navigation, prompts and empty first screens. **Gate/error** covers access challenges, rejected user agents and HTTP error responses. **Failed** means no usable body reached the renderer. The tests ran with Fit width on and scripts, resources and site data off. They did not verify accounts, video playback, checkout or entire sites. The two-digit test shortcuts are absent from release packages.
 
 ## What improved
 

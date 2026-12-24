@@ -33,7 +33,6 @@ sed -i 's/-fPIC//g' src/build/configs.cmake
 sed -i 's/^unsigned CString::length/uint32_t CString::length/' src/src/webcore/platform/CString.cpp
 sed -i 's/ENABLE(FILESYSTEM) \&\& PLATFORM(UNIX)/ENABLE(FILESYSTEM)/' src/src/webcore/platform/filesystem/FileSystemPOSIX.cpp
 sed -i 's/\bERROR\b/XPATH_ERROR_TOKEN/g' src/src/webcore/buildQJS/XPathGrammar.cpp
-# OPT_USE_QJS=OFF leaves unguarded script calls and JS source lists upstream.
 # Use the local FW89 font in memory. No font directory, external fonts or network.
 sed -i '/include (.*src\/src.cmake)/i include (${CMAKE_CURRENT_LIST_DIR}/third_party/freetype.cmake)' picasso/CMakeLists.txt
 sed -i '120c\    extern const unsigned char fw_font[], fw_end[]; int32_t error = FT_New_Memory_Face(m_impl->library, fw_font, fw_end-fw_font, 0, \&m_impl->font);' picasso/src/font/font_adapter_freetype2.cpp

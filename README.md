@@ -2,7 +2,7 @@
 
 Agave as an installable FW89 keypad browser. It connects directly over HTTP or HTTPS. Rendering, text extraction, image decoding and optional JavaScript all run on the phone.
 
-Choose **agave.pkg89** for optional JavaScript or **agave-static.pkg89** for the smaller build without the VM. Both install as Agave 1.4 with ID `agave`. Install one edition at a time. In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
+**agave.pkg89** installs Agave 1.4 with QuickJS. In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
 
 ## Controls
 
@@ -18,7 +18,7 @@ Choose **agave.pkg89** for optional JavaScript or **agave-static.pkg89** for the
 | Center | Open the selected item, edit a field, cycle a select box or press a button. With no selection, show the link list. |
 | 5 | Show the link list, including in the text reader. |
 | 7 | Toggle full text. From automatic reader mode this reveals the header and earlier links. |
-| 9 | Toggle JavaScript in the standard edition. |
+| 9 | Toggle JavaScript. |
 | Left softkey | Options, including Load resources, Reload, Home and Close. |
 | Right softkey | Stop, Back or Exit. Back fetches the previous address again. |
 
@@ -45,9 +45,9 @@ The lists are local, unencrypted files under `/data/fw89var/apps`. Addresses can
 
 ### Interactive pages
 
-Use 4 and 6 to focus fields and Center to edit. Password fields use the firmware secret editor. Press 3 on a field or activate a submit button. Agave uses the DOM form encoder, including hidden fields. Same-origin GET and URL-encoded POST work in both editions. Form bodies have a 4 KiB limit. Multipart uploads and cross-origin submissions are blocked. Back and Reload use GET and never replay a POST.
+Use 4 and 6 to focus fields and Center to edit. Password fields use the firmware secret editor. Press 3 on a field or activate a submit button. Agave uses the DOM form encoder, including hidden fields. Same-origin GET and URL-encoded POST are supported. Form bodies have a 4 KiB limit. Multipart uploads and cross-origin submissions are blocked. Back and Reload use GET and never replay a POST.
 
-In the standard edition, 9 enables JavaScript. **Load resources** also permits scripts to make same-origin GET requests using a limited fetch API with status, ok, text() and json(). These share the six-resource allowance and 30-second aggregate wait budget. The network work runs on the page worker and can delay scripts. JavaScript timers receive up to 30 idle dispatches at roughly one-second intervals after loading. They pause when the app leaves the foreground. There is no continuously running background service.
+Press 9 to enable JavaScript. **Load resources** also permits scripts to make same-origin GET requests using a limited fetch API with status, ok, text() and json(). These share the six-resource allowance and 30-second aggregate wait budget. The network work runs on the page worker and can delay scripts. JavaScript timers receive up to 30 idle dispatches at roughly one-second intervals after loading. They pause when the app leaves the foreground. There is no continuously running background service.
 
 **Allow site data** opts into cookies and JavaScript localStorage methods. Enable it before loading a site to accept cookies from its response. Settings reset at launch. After reopening the browser, enable site data again to use stored values. **Clear site data** removes the saved values for every origin and disables saving. The firmware stores this data unencrypted in the shared app directory. Avoid sensitive accounts.
 
@@ -67,12 +67,11 @@ Tested with local FW89 main `846ec23021243d76c502f389e2fff63b9f7e2cf8`, SDK 0.73
 export FW="$PWD"
 cd ../fw89-agave
 make -j8 FW89="$FW" check
-make -j8 FW89="$FW" JS=0 check
 ```
 
-The default SDK is `$FW/build/sgold2-240x320-debug/sdk`. Set SDK to another generated SDK path if needed. The first build downloads a pinned archive and checks SHA-256. For an offline rebuild with the same original tarball, export AGAVE_ARCHIVE to its absolute filename. Use separate fresh output directories when changing SDK or toolchain, for example by moving build and build-static aside. Make check compares both ELF files at every relocation and runs native URL, text reader, cookie isolation and storage persistence tests.
+The default SDK is `$FW/build/sgold2-240x320-debug/sdk`. Set SDK to another generated SDK path if needed. The first build downloads a pinned archive and checks SHA-256. For an offline rebuild with the same original tarball, export AGAVE_ARCHIVE to its absolute filename. Move the build directory aside before changing the SDK or toolchain. Make check compares both ELF files at every relocation and runs native URL, text reader, cookie isolation and storage persistence tests.
 
-The release bundle includes the upstream source subset used by both builds. To use this copy or relink a modified library, export AGAVE_SOURCE to the absolute path of the extracted agave-d118... directory before a fresh build. This explicit local override bypasses the archive digest check. See THIRD_PARTY.md.
+The release bundle includes the upstream source subset used by the browser. To use this copy or relink a modified library, export AGAVE_SOURCE to the absolute path of the extracted agave-d118... directory before a fresh build. This explicit local override bypasses the archive digest check. See THIRD_PARTY.md.
 
 ## Emulator
 
@@ -80,10 +79,10 @@ With FW still exported, the following commands create a local test flash, boot i
 
 ```sh
 bash test/boot.sh el71
-PACKAGE="$PWD/agave-static.pkg89" bash test/boot.sh s75
+bash test/boot.sh s75
 ```
 
-To exercise installation through the actual Files menu, start with the named emulator stopped and run `bash test/install.sh el71` or `PACKAGE="$PWD/agave-static.pkg89" bash test/install.sh s75`. This copies the package into the data partition, boots the emulator, selects Install and opens the installed ELF. Stop the instance after testing.
+To exercise installation through the actual Files menu, start with the named emulator stopped and run `bash test/install.sh el71` or `bash test/install.sh s75`. This copies the package into the data partition, boots the emulator, selects Install and opens the installed ELF. Stop the instance after testing.
 
 For the 50-site suite, run the following in the same environment. Replace el71 with s75 to repeat. The two-digit shortcuts only exist in the test packages. See test/popular.txt for the numbered URLs. Use a new output directory for each run.
 
@@ -95,7 +94,7 @@ python3 test/popular.py el71 tmp/survey-new $(seq -w 1 50)
 
 To isolate layout from the network, build the target build/offline.pkg89. For each case, place three ASCII digits for the HTTP status followed immediately by a gzip stream of the HTML in a file such as 48.gz. Include the files in the emulator data directory with the firmware flash options --no-samples --data-dir. Launch the offline build and pass the available IDs to test/popular.py. It uses the same document decoder and disables network access for page loads. The archive excludes the captured site bodies.
 
-For public site tests, use the standard edition with test-only home screen shortcuts. The test loads the URLs in `test/live.h` directly. Use the same commands with s75. Use one digit for a single site. Set SCROLL=22 for extra article captures. The Google Search test also enables JS on the same response. A redirect or challenge can produce HTTP 200, so inspect the pictures.
+For public site tests, build Agave with test-only home screen shortcuts. The test loads the URLs in `test/live.h` directly. Use the same commands with s75. Use one digit for a single site. Set SCROLL=22 for extra article captures. The Google Search test also enables JS on the same response. A redirect or challenge can produce HTTP 200, so inspect the pictures.
 
 ```sh
 make -j8 FW89="$FW" build/live.pkg89
@@ -112,7 +111,7 @@ PACKAGE="$PWD/build/fixture.pkg89" bash test/boot.sh el71
 python3 test/files.py el71
 ```
 
-For the static edition, use JS=0 and build-static/fixture.pkg89, then run test/files.py with STATIC=1. Stop that test server before starting the separate layout and forms suite.
+Stop that test server before starting the separate layout and forms suite.
 
 For repeatable network tests, run `python3 test/sites.py` in another terminal. This serves test pages on loopback port 8891 through the emulator's slirp host address. It is only a test origin. The fixture package changes the first home link to that origin.
 
@@ -131,11 +130,11 @@ Inspect `tmp/*-resources.png` for the green JS 42 heading, orange and teal PNG a
 
 Measured on the EL71 and S75 emulators with the default installed apps. Sizes in bytes except where stated. The module store includes alignment, import and installation overhead.
 
-| Measurement | Standard | Static |
-| --- | ---: | ---: |
-| pkg89 download | 1,669,644 | 1,253,143 |
-| Installed code reported by FW89 | 2,575,476 | 1,971,316 |
-| ELF .data + .bss | 28,064 | 6,604 |
+| Measurement | Agave |
+| --- | ---: |
+| pkg89 download | 1,669,644 |
+| Installed code reported by FW89 | 2,575,476 |
+| ELF .data + .bss | 28,064 |
 
 In the 1.1 fixture tests, the wide page without subresources peaked at 644,714 bytes of tracked renderer allocations on EL71 with scripts disabled and 719,280 with scripts enabled. S75 measured 643,135 and 717,701. At first paint with scripts, CSS and PNG the figures were 875,942 and 874,363 bytes respectively. These peaks include the renderer's allocation headers. Additional costs include two RGB565 surfaces (236,160 bytes on EL71 and 67,584 on S75), a 128 KiB worker stack, a 32 KiB fetch stack during requests, HTML, link copies, network/TLS buffers, SDK decoder memory, allocator overhead, the UI and about 42 KiB when the optional site store is allocated.
 

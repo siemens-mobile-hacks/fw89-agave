@@ -4,7 +4,7 @@
 
 ## Method
 
-The standard package under development had test-only URL shortcuts on the home screen. Each test started at home. Separate emulator instances and retries were used. Fit width was on. External resources and site data were off. The JS row re-renders the same Google Search document with inline JavaScript on. All other pages had JS off. HTTP 200 on Google Search led to a redirect/help page in both modes. No search results appeared. Loading repository navigation does not establish that sign-in, code editing or other interactive features work.
+The package under development had test-only URL shortcuts on the home screen. Each test started at home. Separate emulator instances and retries were used. Fit width was on. External resources and site data were off. The JS row re-renders the same Google Search document with inline JavaScript on. All other pages had JS off. HTTP 200 on Google Search led to a redirect/help page in both modes. No search results appeared. Loading repository navigation does not establish that sign-in, code editing or other interactive features work.
 
 The FW89 base was 846ec2302 with the GPRS change in c03cbe4ab on branch fw89-agave-sdk. The debug firmware was built before the commit, so its embedded revision shows the base. There is no SDK ABI change. To use the fix in a separate FW89 checkout based on 846ec2302, apply the included FW89-gprs.patch with git apply, then follow FW89's normal build procedure. The package alone cannot fix a firmware leak.
 
@@ -34,9 +34,9 @@ Baseline system heap use before launching Agave was about 1.86 / 2.01 MiB. A fre
 * Fit width now starts at a visible main landmark when a long menu precedes it and collects those links first. Original layout retains the page top. Wikipedia still has language and article menus. The mobile fonts lack some glyphs. Some adjacent link labels can run together.
 * The multilingual Wikipedia homepage switched to the reader because of its width. GitHub's homepage hit the body cap and switched to partial text. CNN Lite, Hacker News, Python.org, the Wikipedia article and the CPython repository rendered graphically.
 * Transfer reliability varied. Initial attempts included empty Google responses and timeouts on GitHub and CNN. The figures describe selected completed loads during the fixes. The test builds span the 1.1 to 1.2 changes. The repository was retested after the chunk fix and GitHub's homepage after the gzip fix. The table is not a first-attempt success rate or a full rerun on a single package hash.
-* Both editions passed make check. The local emulator suite covered reflow, JS, forms, images and storage. An additional fixture dropped an initial request, sent a 9 KiB header and held a chunked connection open past the idle timeout. Both phones rendered the page. Files installed the final standard build on EL71 and static build on S75. No physical hardware was tested.
+* Agave passed make check. The local emulator suite covered reflow, JS, forms, images and storage. An additional fixture dropped an initial request, sent a 9 KiB header and held a chunked connection open past the idle timeout. Both phones rendered the page. No physical hardware was tested.
 
-The exact installation packages both opened Hacker News over HTTPS from the home screen. See the release captures in the archive. The larger live site matrix used the standard edition.
+The EL71 release package opened Hacker News over HTTPS from the home screen. See the release captures in the archive.
 
 ## Test URLs
 

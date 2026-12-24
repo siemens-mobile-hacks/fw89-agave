@@ -36,13 +36,9 @@ static const char home[] =
         "<div class='help'>1 &nbsp; Fit width<br>2 / 8 &nbsp; Page up / down<br>4 / 6 &nbsp; "
         "Select link"
         "<br>5 &nbsp; Links<br>7 &nbsp; Text view"
-#ifndef AGAVE_STATIC
         "<br>9 &nbsp; JavaScript</div>"
         "<p id='js'>Scripts off</p><script>document.getElementById('js').textContent='Scripts "
         "on'</script>"
-#else
-        "</div>"
-#endif
         "</div></body></html>";
 
 // A user stylesheet wins over the site's fixed dimensions, including inline styles.

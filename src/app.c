@@ -382,12 +382,10 @@ static void option(fw89_screen *s, int i) {
 		case 3:
 			p->plain = !p->plain;
 			break;
-#ifndef AGAVE_STATIC
 		case 4:
 			p->script = !p->script;
 			fw89_toast(p->script ? "JavaScript on" : "JavaScript off", FW89_ICON_GLOBE);
 			break;
-#endif
 		case 5:
 			p->resources = !p->resources;
 			break;
@@ -465,11 +463,6 @@ static void option(fw89_screen *s, int i) {
 }
 static void menu_option(fw89_screen *s, int i) {
 	state(s)->overlay = false;
-#ifdef AGAVE_STATIC
-	// The smaller build omits the JavaScript menu row.
-	if (i >= 4)
-		i++;
-#endif
 	option(s, i);
 }
 static bool key(fw89_screen *s, const struct fw89_key *k) {
@@ -527,9 +520,7 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 			                             : p->shortened ? "Main text"
 			                                            : "Show graphics")
 			                   : "Text view",
-#ifndef AGAVE_STATIC
 			        p->script ? "Disable JavaScript" : "Enable JavaScript",
-#endif
 			        p->resources ? "Block resources" : "Load resources", "Reload", "Home", "Close",
 			        "Bookmarks",
 			        collection_find(&p->library.marks, p->address) >= 0 ? "Remove bookmark"
