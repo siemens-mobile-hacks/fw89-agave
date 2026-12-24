@@ -28,3 +28,4 @@ struct html_links {
  * NULL). Returns the text, malloc'd, and fills links (optional); NULL without memory. */
 char *html_to_text(const char *html, size_t len, const struct url *base, struct html_links *links,
         const char *links_title, const char *tail);
+void html_images(const char *, size_t, const struct url *, struct html_links *);

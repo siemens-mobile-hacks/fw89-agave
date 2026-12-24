@@ -2,6 +2,7 @@
 /* One HTTP/1.1 GET on a thread (fetch.h), over TCP or over the SDK's TLS client. */
 #include <arpa/inet.h>
 #include <errno.h>
+#include <ctype.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -27,7 +28,7 @@
 struct fetch {
 	pthread_t thread;
 	pthread_mutex_t lock;
-	bool cancel;
+	bool cancel, save, page;
 	struct fetch_progress p;
 	struct fetch_result res;
 	char request[URL_MAX + 512 + FORM_MAX + 1024];
@@ -69,7 +70,7 @@ static bool cancelled(struct fetch *f) {
 
 static void set_bytes(struct fetch *f, size_t body) {
 	pthread_mutex_lock(&f->lock);
-	f->p.bytes = body > FETCH_MAX ? FETCH_MAX : (uint32_t)body;
+	f->p.bytes = !f->save && body > FETCH_MAX ? FETCH_MAX : (uint32_t)body;
 	pthread_mutex_unlock(&f->lock);
 }
 
@@ -362,7 +363,14 @@ static void parse_headers(struct fetch_result *res, char *buf, size_t header_len
 				        strlen(value) < COOKIE_MAX) {
 					strcpy(res->cookies[res->cookie_count++], value);
 				} else if (iequals(line, name_n, "content-length")) {
-					res->content_length = strtoul(value, NULL, 10);
+					char *end;
+					errno = 0;
+					unsigned long amount = strtoul(value, &end, 10);
+					if (errno || !*value || *end || *value == '-' || amount >= UINT32_MAX ||
+					        (res->has_length && res->content_length != amount))
+						res->bad_length = true;
+					res->has_length = true;
+					res->content_length = amount;
 				} else if (iequals(line, name_n, "content-encoding")) {
 					res->gzip = !strcasecmp(value, "gzip");
 					res->unsupported = !res->gzip && strcasecmp(value, "identity");
@@ -373,6 +381,8 @@ static void parse_headers(struct fetch_result *res, char *buf, size_t header_len
 					value[strcspn(value, "#")] = '\0';
 					res->location_long = strlen(value) > URL_MAX;
 					copy(res->location, sizeof(res->location), res->location_long ? "" : value);
+				} else if (iequals(line, name_n, "content-disposition")) {
+					res->attachment = !strncasecmp(value, "attachment", 10);
 				} else if (iequals(line, name_n, "content-type")) {
 					copy(res->content_type, sizeof(res->content_type), value);
 				}
@@ -406,6 +416,113 @@ static bool gzip_ready(struct fetch_result *res, const char *wire) {
 	res->gzip = false;
 	res->chunked = false;
 	return true;
+}
+
+// Stream identity-encoded downloads directly to the atomic file update.
+// Keep just the current receive buffer, including any partial framing line.
+static int stream_file(struct fetch *f, int fd, char *buf, size_t cap, size_t len, uint32_t *last) {
+	struct fetch_result *r = &f->res;
+	struct output out = {0};
+	if (r->unsupported || r->bad_length)
+		return -EINVAL;
+	int err = output_begin(&out, &f->url, NULL);
+	if (err)
+		return err;
+	uint32_t left = r->content_length;
+	enum {
+		SIZE,
+		DATA,
+		CRLF,
+		TRAILER
+	} phase = r->chunked ? SIZE : DATA;
+	size_t pos = 0;
+	for (;;) {
+		if (cancelled(f)) {
+			err = -ECANCELED;
+			break;
+		}
+		size_t avail = len - pos;
+		if (phase == DATA) {
+			bool framed = r->has_length || r->chunked;
+			if (framed && !left) {
+				if (!r->chunked)
+					break;
+				phase = CRLF;
+				continue;
+			}
+			if (avail) {
+				size_t n = framed && left < avail ? left : avail;
+				if (n > UINT32_MAX - r->len) {
+					err = -EFBIG;
+					break;
+				}
+				err = fw89_fs_write(out.file, buf + pos, n);
+				if (err)
+					break;
+				pos += n;
+				r->len += n;
+				if (framed)
+					left -= n;
+				set_bytes(f, r->len);
+				continue;
+			}
+		} else {
+			char *eol = memchr(buf + pos, '\n', avail);
+			if (eol) {
+				char *line = buf + pos;
+				pos = (size_t)(eol - buf) + 1;
+				if (eol == line || eol[-1] != '\r') {
+					err = -EIO;
+					break;
+				}
+				eol[-1] = 0;
+				if (phase == SIZE) {
+					char *end;
+					if (!isxdigit((unsigned char)*line)) {
+						err = -EIO;
+						break;
+					}
+					errno = 0;
+					unsigned long n = strtoul(line, &end, 16);
+					if (errno || n >= UINT32_MAX || (*end && *end != ';')) {
+						err = -EIO;
+						break;
+					}
+					left = n;
+					phase = left ? DATA : TRAILER;
+				} else if (phase == CRLF) {
+					if (*line) {
+						err = -EIO;
+						break;
+					}
+					phase = SIZE;
+				} else if (!*line)
+					break;
+				continue;
+			}
+		}
+		memmove(buf, buf + pos, avail);
+		pos = 0;
+		len = avail;
+		if (len == cap) {
+			err = -E2BIG;
+			break;
+		}
+		int got = recv_some(f, fd, buf, cap, &len, last);
+		if (got) {
+			if (got < 0)
+				err = got;
+			else if (r->chunked || r->has_length)
+				err = -EIO;
+			break;
+		}
+	}
+	if (!err && cancelled(f))
+		err = -ECANCELED;
+	err = output_finish(&out, err);
+	if (!err)
+		strcpy(r->saved, out.path);
+	return err;
 }
 
 static void *run(void *arg) {
@@ -510,6 +627,23 @@ static void *run(void *arg) {
 	f->p.total = res->content_length > FETCH_MAX ? 0 : res->content_length;
 	pthread_mutex_unlock(&f->lock);
 	res->len = res->no_body ? 0 : len - header_len;
+	// A normal link to a file needs an explicit Save before we fetch its body.
+	if (f->page && res->status == 200 &&
+	        (res->attachment ||
+	                (*res->content_type && strncasecmp(res->content_type, "text/", 5) &&
+	                        strncasecmp(res->content_type, "image/", 6) &&
+	                        strncasecmp(res->content_type, "application/xhtml+xml", 21)))) {
+		res->offer = true;
+		res->len = 0;
+		goto out;
+	}
+	if (f->save && res->status == 200 && !res->gzip) {
+		memmove(buf, buf + header_len, res->len);
+		size_t initial = res->len;
+		res->len = 0;
+		err = stream_file(f, fd, buf, cap, initial, &last);
+		goto out;
+	}
 	limit = FETCH_MAX + header_len + 1;
 	if (res->chunked)
 		limit = 2 * FETCH_MAX + header_len + 1;
@@ -558,8 +692,14 @@ static void *run(void *arg) {
 	}
 	if (err)
 		goto out;
-	if (res->chunked)
+	if (res->chunked) {
+		bool complete = false;
+		dechunk(buf + header_len, res->len, &complete);
+		if (!complete)
+			res->truncated = true;
 		res->len = dechunk(buf + header_len, res->len, NULL);
+	} else if (res->has_length && res->len < res->content_length)
+		res->truncated = true;
 	if (res->len >= FETCH_MAX) {
 		res->len = FETCH_MAX;
 		res->truncated = true;
@@ -604,7 +744,8 @@ out:
 	return NULL;
 }
 
-fetch *fetch_start(const struct url *u, const char *post, const char *cookies, int prio, int *err) {
+fetch *fetch_start(const struct url *u, const char *post, const char *cookies, enum fetch_mode mode,
+        int prio, int *err) {
 	struct fetch *f = calloc(1, sizeof(*f));
 	pthread_attr_t attr;
 	int r;
@@ -613,6 +754,9 @@ fetch *fetch_start(const struct url *u, const char *post, const char *cookies, i
 	if (!f)
 		return NULL;
 	f->url = *u;
+	bool save = mode == FILE_REQUEST;
+	f->save = save;
+	f->page = mode == PAGE_REQUEST;
 	char headers[128] = "";
 	if (post)
 		snprintf(headers, sizeof(headers),
@@ -621,12 +765,13 @@ fetch *fetch_start(const struct url *u, const char *post, const char *cookies, i
 	int bytes = snprintf(f->request, sizeof(f->request),
 	        "%s %s HTTP/1.1\r\n"
 	        "Host: %s%s%s\r\n"
-	        "User-Agent: FW89-Agave/1.3\r\n"
+	        "User-Agent: FW89-Agave/1.4\r\n"
 	        "Accept: text/html, text/plain;q=0.9, */*;q=0.5\r\n"
-	        "Accept-Encoding: gzip\r\n"
+	        "Accept-Encoding: %s\r\n"
 	        "%s%s%s%sConnection: close\r\n\r\n%s",
-	        post ? "POST" : "GET", u->path, u->host, u->port[0] ? ":" : "", u->port, headers,
-	        *cookies ? "Cookie: " : "", cookies, *cookies ? "\r\n" : "", post ? post : "");
+	        post ? "POST" : "GET", u->path, u->host, u->port[0] ? ":" : "", u->port,
+	        save ? "identity" : "gzip", headers, *cookies ? "Cookie: " : "", cookies,
+	        *cookies ? "\r\n" : "", post ? post : "");
 	if (bytes < 0 || (size_t)bytes >= sizeof(f->request)) {
 		free(f);
 		*err = -E2BIG;

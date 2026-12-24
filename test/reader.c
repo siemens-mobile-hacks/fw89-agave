@@ -24,6 +24,8 @@ int main(void) {
 	assert(!strcmp(next.path, "/news/story?q=2"));
 	assert(!url_join(&next, &base, "//other.test/path") && next.https);
 	assert(url_parse(&next, "ftp://example.com/"));
+	assert(url_join(&next, &base, "javascript:void(0)"));
+	assert(!url_join(&next, &base, "?t=12:45"));
 	assert(url_parse(&next, "http://example.com:65536/"));
 	assert(url_parse(&next, "http://example.com/\r\nBad"));
 
@@ -39,5 +41,12 @@ int main(void) {
 	text = html_to_text(edge, strlen(edge), &base, &links, NULL, NULL);
 	assert(text && !strstr(text, "hidden") && strstr(text, "[A & B]"));
 	free(text);
+	const char gallery[] = "<script><img src='bad'></script><!--<img src='bad'>-->"
+	                       "<img src = 'a.png?x=1&amp;y=2'><img data-src='/b.jpg'><img "
+	                       "src='data:image/png,not-a-url'>";
+	html_images(gallery, strlen(gallery), &base, &links);
+	assert(links.count == 2 &&
+	        !strcmp(links.link[0].url, "https://example.com/news/a.png?x=1&y=2") &&
+	        !strcmp(links.link[1].url, "https://example.com/b.jpg"));
 	return 0;
 }

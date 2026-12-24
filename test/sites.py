@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Local slirp origin for the emulator test package."""
 import gzip
+import os
 import time
 from urllib.parse import parse_qs, urlsplit
 from html import escape
@@ -22,6 +23,10 @@ def swatch():
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PAGES = {
+    "/gallery": """<h1>Agave files</h1><img src="/mark.png" alt="Swatch">
+        <p><a href="/sample.bin">Download sample</a></p>
+        <p><a href="/broken.bin">Incomplete file</a></p>
+        <p><a href="/plain">Text</a></p>""",
     "/mark.png": swatch(),
     "/wide": """<!doctype html><meta charset=utf-8>
         <link rel="stylesheet" href="/colors.css">
@@ -73,9 +78,23 @@ class Site(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_GET(self):
+        if self.path in ("/sample.bin", "/broken.bin"):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            if self.path == "/sample.bin":
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                self.wfile.write(b"3;id=x\r\na\0b\r\n400\r\n" + bytes(range(256))*4 + b"\r\n0\r\n\r\n")
+            else:
+                self.send_header("Content-Length", "2048")
+                self.end_headers()
+                self.wfile.write(b"broken")
+            return
         if self.path.startswith("/echo?"):
             self.echo(urlsplit(self.path).query)
             return
+        if self.path == "/" and os.getenv("AGAVE_FILES"):
+            self.path = "/gallery"
         if self.path == "/":
             if not getattr(self.server, "dropped", False):
                 # Exercise one empty GET before returning the long header.

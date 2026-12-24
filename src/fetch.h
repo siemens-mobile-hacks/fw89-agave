@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * One HTTP/1.1 GET or URL-encoded POST on a thread (fetch.c): the app starts it, polls its progress and joins it
- * when done. It resolves, connects, secures (https: the SDK's TLS client, fw89/tls.h), sends
- * the request and reads the answer into one buffer of at most FETCH_MAX bytes; status, headers
- * of interest and errors come back in the result.
+ * One HTTP/1.1 GET or URL-encoded POST on a thread (fetch.c): the app starts it, polls its progress
+ * and joins it when done. It resolves, connects, secures (https: the SDK's TLS client, fw89/tls.h),
+ * sends the request and retains at most FETCH_MAX body bytes for rendering. Identity-encoded
+ * file requests stream to a file. Status, selected headers and errors come back in the result.
  */
 #pragma once
 
@@ -15,6 +15,7 @@
 
 #include "url.h"
 #include "sites.h"
+#include "library.h"
 
 #define FETCH_MAX         (384u * 1024u) /* body bytes kept; the rest of a longer page is dropped */
 #define FETCH_HEADERS_MAX 12288          /* bytes of status line and headers read */
@@ -47,7 +48,8 @@ struct fetch_result {
 	bool location_long; /* there was one, too long for location, which is empty then */
 	char content_type[48];
 	uint32_t content_length; /* the header's value, 0 for none */
-	bool chunked;
+	bool chunked, has_length, bad_length, attachment, offer;
+	char saved[OUTPUT_MAX];
 	bool gzip, unsupported, shortened;
 	bool truncated;    /* more than FETCH_MAX bytes came: the body is cut */
 	bool no_body;      /* 1xx, 204, 304 or a HEAD-like answer: nothing to read */
@@ -62,11 +64,17 @@ struct fetch_result {
    fill the entire decoded document budget before we accept it. */
 int fetch_unpack(struct fetch_result *res);
 
+enum fetch_mode {
+	PAGE_REQUEST,
+	RESOURCE_REQUEST,
+	FILE_REQUEST
+};
 typedef struct fetch fetch;
 
 /* Starts the request of u on a thread. prio > 0 sets the thread's priority (SCHED_FIFO). NULL with
  *err set on failure. */
-fetch *fetch_start(const struct url *u, const char *post, const char *cookies, int prio, int *err);
+fetch *fetch_start(const struct url *u, const char *post, const char *cookies, enum fetch_mode mode,
+        int prio, int *err);
 void fetch_get(fetch *f, struct fetch_progress *out);
 /* Asks the thread to stop at its next socket call. */
 void fetch_cancel(fetch *f);

@@ -117,7 +117,11 @@ int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t res
 		char cookies[1024] = "";
 		if (p->site_data)
 			sites_header(u, cookies, sizeof(cookies));
-		fetch *f = fetch_start(u, post ? p->body : NULL, cookies, 80, &err);
+		fetch *f = fetch_start(u, post ? p->body : NULL, cookies,
+		        sub || p->post       ? RESOURCE_REQUEST
+		        : p->cmd == DOWNLOAD ? FILE_REQUEST
+		                             : PAGE_REQUEST,
+		        80, &err);
 		if (!f)
 			return err ? err : -ENOMEM;
 		struct fetch_progress state;
@@ -154,7 +158,7 @@ int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t res
 			for (unsigned j = 0; j < r->cookie_count; j++)
 				sites_set(u, r->cookies[j]);
 		if (r->status < 300 || r->status >= 400)
-			return fetch_unpack(r);
+			return r->offer ? 0 : fetch_unpack(r);
 		struct url next;
 		if (!r->location[0] || r->location_long || url_join(&next, u, r->location) < 0)
 			return -EINVAL;

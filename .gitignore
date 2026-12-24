@@ -2,3 +2,4 @@ build/
 tmp/
 *.pkg89
 build-static/
+__pycache__/

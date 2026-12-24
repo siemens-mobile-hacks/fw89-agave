@@ -177,6 +177,10 @@ int url_join(struct url *out, const struct url *base, const char *ref) {
 		ref++;
 	if (scheme_end(ref))
 		return absolute_url(out, ref);
+	// A relative reference cannot have a colon in the first path segment.
+	// In particular, never send inline data: images back to the origin.
+	if (ref[strcspn(ref, ":/?#")] == ':')
+		return -EINVAL;
 	if (ref[0] == '/' && ref[1] == '/') {
 		char absolute[URL_MAX + 8];
 		if (snprintf(absolute, sizeof(absolute), "%s:%s", base->https ? "https" : "http", ref) >=

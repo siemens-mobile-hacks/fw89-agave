@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "sites.h"
+#include "library.h"
+#include "html.h"
 #include <stdint.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -14,7 +16,11 @@ enum command {
 	FOCUS,
 	ACTIVATE,
 	TICK,
-	CLEAR
+	CLEAR,
+	SAVE_PAGE,
+	DOWNLOAD,
+	BOOKMARK,
+	CLEAR_RECENT
 };
 struct link {
 	char *url, *label;
@@ -36,6 +42,10 @@ struct page {
 	char *html, *text, *sub;
 	size_t len;
 	struct url origin;
+	struct library library;
+	struct html_links images;
+	bool picture, partial, offer;
+	char extension[12];
 	bool site_data, post, submitting, form_ready, form_rejected;
 	unsigned ticks;
 	char input[1025], body[FORM_MAX + 1];

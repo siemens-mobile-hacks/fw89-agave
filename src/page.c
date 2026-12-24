@@ -286,6 +286,101 @@ static void reader(struct page *p, const char *reason) {
 	}
 	printf("agave: reader %s\n", reason);
 }
+static bool direct_image(struct page *p, const struct fetch_result *r) {
+	struct fw89_picture *pic = NULL;
+	struct fw89_picture_opts opts = {
+	        .max_w = p->w, .max_h = p->h, .bg = 0xffffff, .progress = image_progress};
+	if (r->truncated || r->shortened || fw89_picture_open_mem(r->body, r->len, &opts, &pic))
+		return false;
+	if (pic->w > (unsigned)p->w || pic->h > (unsigned)p->h) {
+		fw89_picture_close(pic);
+		return false;
+	}
+	memset(p->back, 0, p->w * p->h * 2);
+	int x = (p->w - pic->w) / 2, y = (p->h - pic->h) / 2;
+	for (unsigned i = 0; i < pic->h; i++)
+		memcpy(p->back + (i + y) * p->w + x, pic->px + i * pic->w, 2 * pic->w);
+	static const char *const extensions[] = {
+	        "bin", "jpg", "png", "gif", "webp", "bmp", "wbmp", "tga", "pnm", "ico"};
+	strcpy(p->extension, pic->info.format < sizeof(extensions) / sizeof(extensions[0])
+	                             ? extensions[pic->info.format]
+	                             : "bin");
+	printf("agave: picture %ux%u %s\n", (unsigned)pic->w, (unsigned)pic->h, p->extension);
+	fw89_picture_close(pic);
+	return true;
+}
+#ifdef AGAVE_VERIFY_SAVES
+#include <zlib.h>
+static void verify_file(const char *path) {
+	int fd = fw89_fs_open(path, NULL, NULL);
+	if (fd < 0)
+		return;
+	unsigned char buf[512];
+	unsigned sum = 0, nbytes = 0;
+	ssize_t n;
+	while ((n = read(fd, buf, sizeof(buf))) > 0) {
+		sum = crc32(sum, buf, n);
+		nbytes += n;
+	}
+	close(fd);
+	if (!n)
+		printf("agave: readback %u %08x\n", nbytes, sum);
+}
+#endif
+static void save_file(struct page *p) {
+	struct fetch_result r = {0};
+	struct url u = p->origin;
+	struct output out = {0};
+	const char *data = p->html, *extension = p->picture ? p->extension : p->raw ? "txt" : "html";
+	size_t len = p->len;
+	int err = 0;
+	bool fetch = p->cmd == DOWNLOAD;
+	if (fetch) {
+		p->post = false;
+		err = url_parse(&u, p->requested);
+		if (!err)
+			err = download(p, &u, &r, 0);
+		if (!err && (r.status != 200 || r.shortened || r.truncated))
+			err = -EIO;
+		data = r.body;
+		len = r.len;
+		extension = NULL;
+	}
+	if (!err && !*r.saved) {
+		if (!data)
+			err = -EIO;
+		else
+			err = output_begin(&out, &u, extension);
+		if (!err) {
+			for (size_t off = 0; off < len && !err; off += 4096) {
+				if (p->cancel || p->stop) {
+					err = -ECANCELED;
+					break;
+				}
+				err = fw89_fs_write(out.file, data + off, len - off < 4096 ? len - off : 4096);
+			}
+			err = output_finish(&out, err);
+			if (!err)
+				strcpy(r.saved, out.path);
+		}
+	}
+	if (!err) {
+#ifdef AGAVE_VERIFY_SAVES
+		verify_file(r.saved);
+#endif
+		status(p, "%s %s", !fetch && p->partial ? "Partial:" : "Saved", strrchr(r.saved, '/') + 1);
+		printf("agave: saved %s bytes=%u\n", r.saved, (unsigned)len);
+	} else {
+		status(p, "%s",
+		        p->cancel           ? "Cancelled"
+		        : err == -ENOSPC    ? "Storage full"
+		        : err == -ETIMEDOUT ? "Timed out"
+		                            : "Save failed");
+		printf("agave: save failed %d status=%d\n", err, r.status);
+	}
+	free(r.body);
+}
+
 static bool get_page(struct page *p) {
 	struct url u;
 	char address[URL_MAX + 1];
@@ -301,6 +396,11 @@ static bool get_page(struct page *p) {
 			return false;
 		}
 		int err = download(p, &u, &r, 0);
+		if (!err && r.offer) {
+			p->offer = true;
+			status(p, "Download file?");
+			return false;
+		}
 		if (!err && !r.len && r.status) {
 			status(p, "HTTP %d: empty reply", r.status);
 			printf("agave: failed empty status=%d\n", r.status);
@@ -320,10 +420,16 @@ static bool get_page(struct page *p) {
 			free(r.body);
 			return false;
 		}
-		if (*r.content_type && strncasecmp(r.content_type, "text/", 5) &&
-		        strncasecmp(r.content_type, "application/xhtml+xml", 21)) {
+		if (!strncasecmp(r.content_type, "image/", 6)) {
+			if (!direct_image(p, &r)) {
+				free(r.body);
+				status(p, "Image unavailable");
+				return false;
+			}
+		} else if (*r.content_type && strncasecmp(r.content_type, "text/", 5) &&
+		           strncasecmp(r.content_type, "application/xhtml+xml", 21)) {
 			free(r.body);
-			status(p, "Unsupported file");
+			status(p, "Use Download link");
 			printf("agave: failed unsupported status=%d\n", r.status);
 			return false;
 		}
@@ -336,6 +442,14 @@ static bool get_page(struct page *p) {
 	p->raw = *r.content_type && strncasecmp(r.content_type, "text/html", 9) &&
 	         strncasecmp(r.content_type, "application/xhtml+xml", 21);
 	p->loaded = true;
+	p->picture = !strncasecmp(r.content_type, "image/", 6);
+	p->partial = r.truncated || r.shortened;
+	p->images.count = 0;
+	if (!p->raw)
+		html_images(r.body, r.len, &u, &p->images);
+	if (!p->post && strcmp(address, HOME) && r.status >= 200 && r.status < 300 &&
+	        remember(&p->library, address))
+		printf("agave: history write failed\n");
 	p->shortened = r.shortened;
 	free(p->html);
 	p->html = r.body;
@@ -406,6 +520,24 @@ static void paint(struct page *p) {
 	status(p, "%s", p->focus >= 0 ? p->links[p->focus].label : p->title);
 }
 static void handle(struct page *p) {
+	library_load(&p->library);
+	if (p->cmd == BOOKMARK) {
+		bool remove = collection_find(&p->library.marks, p->address) >= 0;
+		int err = toggle_mark(&p->library, p->address);
+		status(p, "%s", err ? "Bookmark failed" : remove ? "Bookmark removed" : "Bookmarked");
+		printf("agave: bookmarks %u err=%d\n", p->library.marks.count, err);
+		return;
+	}
+	if (p->cmd == CLEAR_RECENT) {
+		int err = clear_recent(&p->library);
+		status(p, "%s", err ? "Clear failed" : "History cleared");
+		printf("agave: history cleared err=%d\n", err);
+		return;
+	}
+	if (p->cmd == SAVE_PAGE || p->cmd == DOWNLOAD) {
+		save_file(p);
+		return;
+	}
 	if (p->cmd == CLEAR) {
 		if (!sites_clear()) {
 			status(p, "Could not clear data");
@@ -474,6 +606,10 @@ static void handle(struct page *p) {
 		clear_view(p);
 		p->x = p->y = 0;
 		p->ticks = 0;
+		if (p->picture) {
+			status(p, "Image: %s", p->title);
+			return;
+		}
 		if (p->raw) {
 			p->text = strdup(p->html);
 			status(p, p->text ? "Plain text" : "Out of memory");

@@ -19,9 +19,10 @@
 struct out {
 	char *buf;
 	size_t cap, len;
-	unsigned nl;                   /* line breaks pending before the next character */
-	bool sp;                       /* a space pending */
-	bool bullet;                   /* "• " pending: inside a list item */
+	unsigned nl; /* line breaks pending before the next character */
+	bool sp;     /* a space pending */
+	bool bullet; /* "• " pending: inside a list item */
+	struct html_links *images;
 	int link;                      /* the open link's number, 0 for none */
 	char skip_name[SKIP_NAME_MAX]; /* the element whose content is skipped */
 	size_t skip_name_n;
@@ -413,8 +414,12 @@ static size_t attribute(const char *p, size_t len, size_t i, struct attr *a) {
 	while (i < len && !is_space(p[i]) && !strchr("=>/", p[i]))
 		i++;
 	a->name_len = (size_t)(p + i - a->name);
+	while (i < len && is_space(p[i]))
+		i++;
 	if (i < len && p[i] == '=') {
 		i++;
+		while (i < len && is_space(p[i]))
+			i++;
 		if (i < len && (p[i] == '"' || p[i] == '\'')) {
 			char q = p[i++];
 
@@ -444,6 +449,7 @@ static size_t tag(struct out *o, const char *p, size_t len, size_t i, const stru
 	}
 	bool closing = p[i] == '/', self_closing = false;
 	size_t start, name_n;
+	struct attr src = {0};
 	struct attr href = {NULL, 0, NULL, 0}, alt = {NULL, 0, NULL, 0};
 	enum tag_class cls;
 
@@ -496,7 +502,10 @@ static size_t tag(struct out *o, const char *p, size_t len, size_t i, const stru
 		if (!a.value)
 			continue;
 		/* The first of two counts. */
-		if (!href.value && iequal(a.name, a.name_len, "href"))
+		if (!src.value &&
+		        (iequal(a.name, a.name_len, "src") || iequal(a.name, a.name_len, "data-src")))
+			src = a;
+		else if (!href.value && iequal(a.name, a.name_len, "href"))
 			href = a;
 		else if (!alt.value && iequal(a.name, a.name_len, "alt"))
 			alt = a;
@@ -533,6 +542,11 @@ static size_t tag(struct out *o, const char *p, size_t len, size_t i, const stru
 			}
 			break;
 		case TC_IMAGE:
+			if (o->images && src.value && !closing) {
+				int saved = o->link;
+				add_link(o->images, base, src.value, src.value_len, o);
+				o->link = saved;
+			}
 			if (alt.value && alt.value_len && !closing) {
 				space(o);
 				pending(o);
@@ -562,12 +576,14 @@ static size_t tag(struct out *o, const char *p, size_t len, size_t i, const stru
 	return i;
 }
 
-char *html_to_text(const char *html, size_t len, const struct url *base, struct html_links *links,
-        const char *links_title, const char *tail) {
-	struct out o = {.nl = 0};
+static char *convert(const char *html, size_t len, const struct url *base, struct html_links *links,
+        const char *links_title, const char *tail, struct html_links *images) {
+	struct out o = {.images = images};
 	size_t cap = len + LINK_LIST_MAX + (tail ? strlen(tail) + 2 : 0) + 16;
 	size_t i = 0;
 	bool skipping = false;
+	if (images)
+		cap = 1;
 
 	o.buf = malloc(cap);
 	if (!o.buf)
@@ -630,4 +646,13 @@ char *html_to_text(const char *html, size_t len, const struct url *base, struct 
 	}
 	o.buf[o.len] = '\0';
 	return o.buf;
+}
+
+char *html_to_text(const char *html, size_t len, const struct url *base, struct html_links *links,
+        const char *title, const char *tail) {
+	return convert(html, len, base, links, title, tail, NULL);
+}
+void html_images(const char *html, size_t len, const struct url *base, struct html_links *images) {
+	images->count = 0;
+	free(convert(html, len, base, NULL, NULL, NULL, images));
 }

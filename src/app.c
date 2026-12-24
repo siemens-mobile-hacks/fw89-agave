@@ -9,7 +9,15 @@
 #include "../test/live.h"
 #endif
 
+enum list_type {
+	MARKS,
+	RECENT,
+	PICTURES,
+	FILES
+};
 struct ui {
+	enum list_type list;
+	unsigned downloads, index[MAX_LINKS];
 #ifdef AGAVE_POPULAR
 	int tens;
 #endif
@@ -74,6 +82,7 @@ static void submit(struct ui *u, enum command cmd, int dx, int dy) {
 	p->dy = dy;
 	p->cmd = cmd;
 	p->changed = false;
+	p->offer = false;
 	p->loaded = false;
 	p->cancel = false;
 	p->status[0] = 0;
@@ -82,8 +91,11 @@ static void submit(struct ui *u, enum command cmd, int dx, int dy) {
 	u->idle = 0;
 	pthread_cond_signal(&p->ready);
 	pthread_mutex_unlock(&p->lock);
-	if (cmd == OPEN || cmd == RENDER) {
-		snprintf(u->caption, sizeof(u->caption), "%s", cmd == OPEN ? "Opening" : "Reflowing");
+	if (cmd == OPEN || cmd == RENDER || cmd == DOWNLOAD || cmd == SAVE_PAGE) {
+		snprintf(u->caption, sizeof(u->caption), "%s",
+		        cmd == OPEN     ? "Opening"
+		        : cmd == RENDER ? "Reflowing"
+		                        : "Saving");
 		fw89_screen_rebuild(u->screen);
 	}
 }
@@ -100,6 +112,16 @@ static void open_page(struct ui *u, const char *address, enum navigation navigat
 	submit(u, OPEN, 0, 0);
 }
 static bool key(fw89_screen *, const struct fw89_key *);
+static void confirm_download(fw89_screen *s, bool yes) {
+	struct ui *u = state(s);
+	u->overlay = false;
+	if (yes && !u->busy)
+		submit(u, DOWNLOAD, 0, 0);
+	else if (!u->busy) {
+		snprintf(u->caption, sizeof(u->caption), "%s", u->p->title);
+		fw89_screen_rebuild(s);
+	}
+}
 static void poll_page(void *ctx) {
 	struct ui *u = ctx;
 	struct page *p = u->p;
@@ -145,6 +167,16 @@ static void poll_page(void *ctx) {
 		u->pending[0] = 0;
 	} else if (refresh)
 		fw89_screen_rebuild(u->screen);
+	if (done && !u->busy && p->offer && !u->paused && !u->overlay) {
+		struct fw89_dialog d = {.icon = FW89_ICON_GLOBE,
+		        .title = "Save to Downloads?",
+		        .text = p->requested,
+		        .left = "Save",
+		        .right = "Cancel",
+		        .done = confirm_download};
+		u->overlay = true;
+		fw89_dialog_show(u->screen, &d);
+	}
 	if (done && u->deferred) {
 		u->deferred = false;
 		key(u->screen, &u->queued);
@@ -226,6 +258,104 @@ static void show_links(struct ui *u) {
 	else
 		fw89_toast("No links", FW89_ICON_GLOBE);
 }
+static void download_url(struct ui *u, const char *address) {
+	snprintf(u->p->requested, sizeof(u->p->requested), "%s", address);
+	submit(u, DOWNLOAD, 0, 0);
+}
+static bool download_entered(fw89_screen *s, const char *text, const char **why) {
+	struct url url;
+	if (url_parse(&url, text)) {
+		*why = "Enter an HTTP or HTTPS address";
+		return false;
+	}
+	download_url(state(s), text);
+	return true;
+}
+static const char *const list_names[] = {"Bookmarks", "History", "Images", "Download link"};
+static unsigned list_count(struct ui *u) {
+	struct page *p = u->p;
+	if (u->busy)
+		return 0;
+	switch (u->list) {
+		case MARKS:
+			return p->library.marks.count;
+		case RECENT:
+			return p->library.recent.count;
+		case PICTURES:
+			return p->images.count;
+		default:
+			return u->downloads;
+	}
+}
+static const char *list_url(struct ui *u, unsigned i) {
+	struct page *p = u->p;
+	switch (u->list) {
+		case MARKS:
+			return p->library.marks.urls[i];
+		case RECENT:
+			return p->library.recent.urls[i];
+		case PICTURES:
+			return p->images.link[i].url;
+		default:
+			return p->links[u->index[i]].url;
+	}
+}
+static void library_row(fw89_screen *s, unsigned i, struct fw89_row *out) {
+	struct ui *u = state(s);
+	if (i >= list_count(u))
+		return;
+	const char *url = list_url(u, i);
+	const char *host = strstr(url, "://");
+	out->label = host ? host + 3 : url;
+	if (u->list == FILES && *u->p->links[u->index[i]].label)
+		out->label = u->p->links[u->index[i]].label;
+	out->flags = FW89_ROW_DATA;
+}
+static void library_build(fw89_screen *s) {
+	struct ui *u = state(s);
+	fw89_title(s, list_names[u->list]);
+	fw89_list(s, list_count(u), FW89_ROW_SINGLE, library_row, 0);
+	fw89_softkeys(s, u->list == FILES ? "Save" : "Open", FW89_ICON_GLOBE, "Back");
+}
+static void library_follow(fw89_screen *s, unsigned i) {
+	struct ui *u = state(s);
+	if (i >= list_count(u))
+		return;
+	char url[URL_MAX + 1];
+	strcpy(url, list_url(u, i));
+	fw89_screen_pop(s);
+	if (u->list == FILES)
+		download_url(u, url);
+	else
+		open_page(u, url, PUSH);
+}
+static const struct fw89_screen_def library_screen = {
+        .id = "library", .build = library_build, .activate = library_follow};
+static void show_list(struct ui *u, enum list_type type) {
+	u->list = type;
+	if (type == FILES) {
+		u->downloads = 0;
+		for (int i = 0; i < u->p->count; i++)
+			if (!u->p->links[i].kind && u->p->links[i].url)
+				u->index[u->downloads++] = i;
+	}
+	printf("agave: list %s count=%u\n", list_names[type], list_count(u));
+	if (!list_count(u)) {
+		fw89_toast("List is empty", FW89_ICON_GLOBE);
+		return;
+	}
+	u->overlay = fw89_screen_push(u->app, &library_screen, NULL) != NULL;
+}
+static void confirm_recent(fw89_screen *s, bool yes) {
+	struct ui *u = state(s);
+	u->overlay = false;
+	if (yes && !u->busy) {
+		u->depth = 0;
+		memset(u->history, 0, sizeof(u->history));
+		submit(u, CLEAR_RECENT, 0, 0);
+	}
+}
+
 static void confirm_clear(fw89_screen *s, bool yes) {
 	struct ui *u = state(s);
 	u->overlay = false;
@@ -268,10 +398,51 @@ static void option(fw89_screen *s, int i) {
 			open_page(u, HOME, PUSH);
 			return;
 		case 9:
+			show_list(u, MARKS);
+			return;
+		case 10:
+		case 13:
+			if (!*u->current || !strcmp(u->current, HOME)) {
+				fw89_toast("Open a page first", FW89_ICON_GLOBE);
+				return;
+			}
+			submit(u, i == 10 ? BOOKMARK : SAVE_PAGE, 0, 0);
+			return;
+		case 11:
+			show_list(u, RECENT);
+			return;
+		case 12:
+			show_list(u, PICTURES);
+			return;
+		case 14:
+			show_list(u, FILES);
+			return;
+		case 15: {
+			struct fw89_editor_def def = {.title = "Download URL",
+			        .text = !strcmp(u->current, HOME) ? "" : u->current,
+			        .ext = "",
+			        .max = URL_MAX,
+			        .done = download_entered};
+			u->overlay = fw89_editor_push(u->app, &def, NULL) != NULL;
+			return;
+		}
+		case 16: {
+			struct fw89_dialog d = {.icon = FW89_ICON_GLOBE,
+			        .tone = FW89_TONE_WARN,
+			        .title = "Clear history?",
+			        .text = "Remove recent addresses and the Back list.",
+			        .left = "Clear",
+			        .right = "Cancel",
+			        .done = confirm_recent};
+			u->overlay = true;
+			fw89_dialog_show(s, &d);
+			return;
+		}
+		case 17:
 			p->site_data = !p->site_data;
 			fw89_toast(p->site_data ? "Site data on" : "Site data off", FW89_ICON_GLOBE);
 			break;
-		case 10: {
+		case 18: {
 			struct fw89_dialog d = {.icon = FW89_ICON_GLOBE,
 			        .tone = FW89_TONE_WARN,
 			        .title = "Clear site data?",
@@ -360,6 +531,15 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 			        p->script ? "Disable JavaScript" : "Enable JavaScript",
 #endif
 			        p->resources ? "Block resources" : "Load resources", "Reload", "Home", "Close",
+			        "Bookmarks",
+			        collection_find(&p->library.marks, p->address) >= 0 ? "Remove bookmark"
+			                                                            : "Add bookmark",
+			        "History", "Images",
+			        p->picture   ? "Save image"
+			        : p->raw     ? "Save text"
+			        : p->partial ? "Save partial HTML"
+			                     : "Save HTML",
+			        "Download link", "Download URL", "Clear history",
 			        p->site_data ? "Block site data" : "Allow site data", "Clear site data"};
 			u->overlay = true;
 			fw89_sheet(s, "Agave", items, sizeof(items) / sizeof(items[0]), 0, menu_option);
@@ -386,6 +566,8 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 			return true;
 		}
 	}
+	if (p->picture)
+		return false;
 	if (u->reading) {
 		if (d == 8 && p->text[u->end])
 			chunk(u, u->end);
@@ -483,5 +665,5 @@ const struct fw89_app_def agave_app = {.id = "agave",
         .pause = pause_app,
         .resume = resume_app,
         .open = launch};
-FW89_UI_APP("agave", "1.3", agave_app);
+FW89_UI_APP("agave", "1.4", agave_app);
 FW89_TITLE("Agave");
