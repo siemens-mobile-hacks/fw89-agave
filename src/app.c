@@ -10,7 +10,9 @@ struct ui {
 	fw89_app *app;
 	fw89_screen *screen;
 	struct page *p;
-	bool busy, reading;
+	bool busy, reading, ticking, paused, overlay, deferred;
+	unsigned idle, editing;
+	struct fw89_key queued;
 	enum navigation {
 		REPLACE,
 		PUSH,
@@ -28,6 +30,7 @@ static struct ui *state(fw89_screen *s) {
 static void build(fw89_screen *s) {
 	struct ui *u = state(s);
 	struct page *p = u->p;
+	u->overlay = false;
 	fw89_screen_style(s, FW89_SCREEN_NO_PAD);
 	fw89_title_data(s, u->caption);
 	if (!p->w)
@@ -69,6 +72,8 @@ static void submit(struct ui *u, enum command cmd, int dx, int dy) {
 	p->cancel = false;
 	p->status[0] = 0;
 	u->busy = true;
+	u->ticking = cmd == TICK;
+	u->idle = 0;
 	pthread_cond_signal(&p->ready);
 	pthread_mutex_unlock(&p->lock);
 	if (cmd == OPEN || cmd == RENDER) {
@@ -88,18 +93,28 @@ static void open_page(struct ui *u, const char *address, enum navigation navigat
 	snprintf(u->p->requested, sizeof(u->p->requested), "%s", address);
 	submit(u, OPEN, 0, 0);
 }
+static bool key(fw89_screen *, const struct fw89_key *);
 static void poll_page(void *ctx) {
 	struct ui *u = ctx;
 	struct page *p = u->p;
-	if (!u->busy)
+	if (!u->busy) {
+		if (!u->paused && !u->overlay && !u->reading && p->ticks && ++u->idle >= 10)
+			submit(u, TICK, 0, 0);
 		return;
+	}
 	pthread_mutex_lock(&p->lock);
 	bool done = p->changed;
 	bool refresh = done || (*p->status && strcmp(p->status, u->caption));
+	if (u->ticking && !done)
+		refresh = false;
+	if (u->ticking && done && !p->text && !strcmp(p->status, u->caption) &&
+	        !memcmp(u->pixels, p->back, p->w * p->h * 2))
+		refresh = false;
 	if (refresh)
 		snprintf(u->caption, sizeof(u->caption), "%s", p->status);
 	if (done) {
 		u->busy = false;
+		u->ticking = false;
 		u->reading = p->text != NULL;
 		if (u->reading)
 			chunk(u, 0);
@@ -124,6 +139,10 @@ static void poll_page(void *ctx) {
 		u->pending[0] = 0;
 	} else if (refresh)
 		fw89_screen_rebuild(u->screen);
+	if (done && u->deferred) {
+		u->deferred = false;
+		key(u->screen, &u->queued);
+	}
 }
 static bool entered(fw89_screen *s, const char *text, const char **why) {
 	struct url url;
@@ -147,7 +166,7 @@ static void edit(struct ui *u) {
 	        .ext = "",
 	        .max = URL_MAX,
 	        .done = entered};
-	fw89_editor_push(u->app, &def, NULL);
+	u->overlay = fw89_editor_push(u->app, &def, NULL) != NULL;
 }
 static void row(fw89_screen *s, unsigned i, struct fw89_row *out) {
 	struct ui *u = state(s);
@@ -159,19 +178,53 @@ static void links_build(fw89_screen *s) {
 	fw89_list(s, state(s)->busy ? 0 : state(s)->p->count, FW89_ROW_SINGLE, row, 0);
 	fw89_softkeys(s, "Open", FW89_ICON_GLOBE, "Back");
 }
+static bool edited(fw89_screen *s, const char *text, const char **why) {
+	struct ui *u = state(s);
+	if (u->busy || strlen(text) >= sizeof(u->p->input)) {
+		*why = "Cannot edit field";
+		return false;
+	}
+	strcpy(u->p->input, text);
+	u->navigation = PUSH;
+	submit(u, ACTIVATE, u->editing, 1);
+	return true;
+}
+static void activate(struct ui *u, unsigned i) {
+	struct link *l = &u->p->links[i];
+	if (!l->kind) {
+		open_page(u, l->url, PUSH);
+		return;
+	}
+	if (l->kind == 1) {
+		u->navigation = PUSH;
+		submit(u, ACTIVATE, i, 0);
+		return;
+	}
+	u->editing = i;
+	struct fw89_editor_def def = {
+	        .title = l->label, .text = l->value, .ext = "", .max = 255, .done = edited};
+	u->overlay = (l->kind == 3 ? fw89_secret_push(u->app, &def, NULL)
+	                           : fw89_editor_push(u->app, &def, NULL)) != NULL;
+}
 static void follow(fw89_screen *s, unsigned i) {
 	struct ui *u = state(s);
 	fw89_screen_pop(s);
 	if (!u->busy && i < (unsigned)u->p->count)
-		open_page(u, u->p->links[i].url, PUSH);
+		activate(u, i);
 }
 static const struct fw89_screen_def links = {
         .id = "links", .build = links_build, .activate = follow};
 static void show_links(struct ui *u) {
 	if (u->p->count)
-		fw89_screen_push(u->app, &links, NULL);
+		u->overlay = fw89_screen_push(u->app, &links, NULL) != NULL;
 	else
 		fw89_toast("No links", FW89_ICON_GLOBE);
+}
+static void confirm_clear(fw89_screen *s, bool yes) {
+	struct ui *u = state(s);
+	u->overlay = false;
+	if (yes && !u->busy)
+		submit(u, CLEAR, 0, 0);
 }
 static void option(fw89_screen *s, int i) {
 	struct ui *u = state(s);
@@ -208,6 +261,23 @@ static void option(fw89_screen *s, int i) {
 		case 7:
 			open_page(u, HOME, PUSH);
 			return;
+		case 9:
+			p->site_data = !p->site_data;
+			fw89_toast(p->site_data ? "Site data on" : "Site data off", FW89_ICON_GLOBE);
+			break;
+		case 10: {
+			struct fw89_dialog d = {.icon = FW89_ICON_GLOBE,
+			        .tone = FW89_TONE_WARN,
+			        .title = "Clear site data?",
+			        .text = "Delete cookies and local storage for all sites and disable saving.",
+			        .left = "Clear",
+			        .right = "Cancel",
+			        .done = confirm_clear};
+			u->overlay = true;
+			fw89_dialog_show(s, &d);
+		}
+
+			return;
 		case 8:
 			fw89_app_close(u->app);
 			return;
@@ -217,6 +287,7 @@ static void option(fw89_screen *s, int i) {
 	submit(u, RENDER, 0, 0);
 }
 static void menu_option(fw89_screen *s, int i) {
+	state(s)->overlay = false;
 #ifdef AGAVE_STATIC
 	// The smaller build omits the JavaScript menu row.
 	if (i >= 4)
@@ -230,6 +301,13 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 	struct ui *u = state(s);
 	struct page *p = u->p;
 	int d = fw89_key_digit(k), r = k->role;
+	u->idle = 0;
+	if (u->ticking && k->type == FW89_KEY_PRESS && r != FW89_ROLE_END &&
+	        r != FW89_ROLE_APP_SWITCHER) {
+		u->queued = *k;
+		u->deferred = true;
+		return true;
+	}
 	if (u->busy) {
 		if (r == FW89_ROLE_SOFT_RIGHT)
 			p->cancel = true;
@@ -248,15 +326,22 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 #ifndef AGAVE_STATIC
 			        p->script ? "Disable JavaScript" : "Enable JavaScript",
 #endif
-			        p->resources ? "Block resources" : "Load resources", "Reload", "Home", "Close"};
+			        p->resources ? "Block resources" : "Load resources", "Reload", "Home", "Close",
+			        p->site_data ? "Block site data" : "Allow site data", "Clear site data"};
+			u->overlay = true;
 			fw89_sheet(s, "Agave", items, sizeof(items) / sizeof(items[0]), 0, menu_option);
 			return true;
 		}
 		if (r == FW89_ROLE_CENTER) {
 			if (p->focus >= 0)
-				open_page(u, p->links[p->focus].url, PUSH);
+				activate(u, p->focus);
 			else
 				show_links(u);
+			return true;
+		}
+		if (d == 3 && p->focus >= 0 && p->links[p->focus].kind) {
+			u->navigation = PUSH;
+			submit(u, ACTIVATE, p->focus, 2);
 			return true;
 		}
 		if (d == 0) {
@@ -344,6 +429,14 @@ static void destroy(fw89_app *app) {
 	free(u->pixels);
 	free(u);
 }
+static void pause_app(fw89_app *app) {
+	struct ui *u = fw89_app_data(app);
+	u->paused = true;
+}
+static void resume_app(fw89_app *app) {
+	struct ui *u = fw89_app_data(app);
+	u->paused = false;
+}
 static void launch(fw89_app *app, const char *url) {
 	struct url parsed;
 	if (url && !url_parse(&parsed, url))
@@ -354,6 +447,8 @@ const struct fw89_app_def agave_app = {.id = "agave",
         .icon = FW89_ICON_GLOBE,
         .create = create,
         .destroy = destroy,
+        .pause = pause_app,
+        .resume = resume_app,
         .open = launch};
-FW89_UI_APP("agave", "1.0", agave_app);
+FW89_UI_APP("agave", "1.1", agave_app);
 FW89_TITLE("Agave");

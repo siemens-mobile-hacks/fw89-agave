@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "url.h"
+#include "sites.h"
 #include <stdint.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -11,11 +11,15 @@ enum command {
 	OPEN,
 	RENDER,
 	MOVE,
-	FOCUS
+	FOCUS,
+	ACTIVATE,
+	TICK,
+	CLEAR
 };
 struct link {
 	char *url, *label;
-	int x, y, w, h;
+	int x, y, w, h, kind;
+	char *value;
 };
 struct page {
 	pthread_t worker;
@@ -32,6 +36,9 @@ struct page {
 	char *html, *text, *sub;
 	size_t len;
 	struct url origin;
+	bool site_data, post, submitting, form_ready, form_rejected;
+	unsigned ticks;
+	char input[1025], body[FORM_MAX + 1];
 };
 int worker_start(struct page *);
 void worker_close(struct page *);

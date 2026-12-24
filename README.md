@@ -2,7 +2,7 @@
 
 Agave as an installable FW89 keypad browser. It connects directly over HTTP or HTTPS. Rendering, text extraction, image decoding and optional JavaScript all run on the phone.
 
-Choose **agave.pkg89** for optional JavaScript or **agave-static.pkg89** for the smaller build without the VM. Both install as Agave 1.0 with ID `agave`. Install one edition at a time. Open the package in Files on a pkg89-capable firmware, or use the tested flash-image workflow below.
+Choose **agave.pkg89** for optional JavaScript or **agave-static.pkg89** for the smaller build without the VM. Both install as Agave 1.1 with ID `agave`. Install one edition at a time. In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
 
 ## Controls
 
@@ -13,8 +13,9 @@ Choose **agave.pkg89** for optional JavaScript or **agave-static.pkg89** for the
 | Up / Down | Scroll vertically. |
 | Left / Right | Select links in Fit width, pan in Original layout. |
 | 2 / 8 | Previous / next screen, or previous / next text chunk in the reader. |
-| 4 / 6 | Previous / next link in graphics mode. |
-| Center | Open the highlighted link or show the link list. |
+| 3 | Submit the form containing the focused field. |
+| 4 / 6 | Previous / next link or form control in graphics mode. |
+| Center | Open the selected item, edit a field, cycle a select box or press a button. With no selection, show the link list. |
 | 5 | Show the link list, including in the text reader. |
 | 7 | Switch between graphics and text. |
 | 9 | Toggle JavaScript in the standard edition. |
@@ -23,7 +24,18 @@ Choose **agave.pkg89** for optional JavaScript or **agave-static.pkg89** for the
 
 Fit width is on by default. It stacks table cells, wraps long strings, removes fixed widths and disables sideways navigation. If the result still exceeds the panel width, Agave uses the native text reader. Original layout restores the site's dimensions. Changing rendering options rebuilds the current document from its downloaded bytes and can rerun enabled scripts and resource requests.
 
-Scripts and site resources start off. **Load resources** allows up to six same-origin CSS, image or script requests. Scripts also require key 9. The firmware decoder supplies a bounded RGB565 first frame for supported images. HTTPS redirects to HTTP are refused.
+Scripts, site resources and site data start off. **Load resources** allows up to six same-origin CSS, image or script requests. Scripts also require key 9. The firmware decoder supplies a bounded RGB565 first frame for supported images. HTTPS redirects to HTTP are refused.
+
+### Interactive pages
+
+Use 4 and 6 to focus fields and Center to edit. Password fields use the firmware secret editor. Press 3 on a field or activate a submit button. Agave uses the DOM form encoder, including hidden fields. Same-origin GET and URL-encoded POST work in both editions. Form bodies have a 4 KiB limit. Multipart uploads and cross-origin submissions are blocked. Back and Reload use GET and never replay a POST.
+
+In the standard edition, 9 enables JavaScript. **Load resources** also permits scripts to make same-origin GET requests using a limited fetch API with status, ok, text() and json(). These share the six-resource allowance and 30-second aggregate wait budget. The network work runs on the page worker and can delay scripts. JavaScript timers receive up to 30 idle dispatches at roughly one-second intervals after loading. They pause when the app leaves the foreground. There is no continuously running background service.
+
+**Allow site data** opts into cookies and JavaScript localStorage methods. Enable it before loading a site to accept cookies from its response. Settings reset at launch. After reopening the browser, enable site data again to use stored values. **Clear site data** removes the saved values for every origin and disables saving. The firmware stores this data unencrypted in the shared app directory. Avoid sensitive accounts.
+
+* Cookies are scoped to the exact protocol, host and port, including path and Secure checks. The store supports 16 session and 16 Max-Age cookies. Domain cookies are rejected. Expires-only cookies last for the session. The port does not expose document.cookie.
+* localStorage supports key, length, getItem, setItem, removeItem and clear. There is room for four origins with up to 4 KiB of JSON per origin. Site data is allocated only when used. Changes are saved using the firmware's atomic replacement API.
 
 ## Build
 
@@ -37,7 +49,7 @@ make -j8 FW89="$FW" check
 make -j8 FW89="$FW" JS=0 check
 ```
 
-The default SDK is `$FW/build/sgold2-240x320-debug/sdk`. Set SDK to another generated SDK path if needed. The first build downloads a pinned archive and checks SHA-256. For an offline rebuild with the same original tarball, export AGAVE_ARCHIVE to its absolute filename. Use separate fresh output directories when changing SDK or toolchain, for example by moving build and build-static aside. Make check compares both ELF files at every relocation and runs native URL and text reader tests.
+The default SDK is `$FW/build/sgold2-240x320-debug/sdk`. Set SDK to another generated SDK path if needed. The first build downloads a pinned archive and checks SHA-256. For an offline rebuild with the same original tarball, export AGAVE_ARCHIVE to its absolute filename. Use separate fresh output directories when changing SDK or toolchain, for example by moving build and build-static aside. Make check compares both ELF files at every relocation and runs native URL, text reader, cookie isolation and storage persistence tests.
 
 The release bundle includes the upstream source subset used by both builds. To use this copy or relink a modified library, export AGAVE_SOURCE to the absolute path of the extracted agave-d118... directory before a fresh build. This explicit local override bypasses the archive digest check. See THIRD_PARTY.md.
 
@@ -50,6 +62,8 @@ bash test/boot.sh el71
 PACKAGE="$PWD/agave-static.pkg89" bash test/boot.sh s75
 ```
 
+To exercise installation through the actual Files menu, start with the named emulator stopped and run `bash test/install.sh el71` or `PACKAGE="$PWD/agave-static.pkg89" bash test/install.sh s75`. This copies the package into the data partition, boots the emulator, selects Install and opens the installed ELF. Stop the instance after testing.
+
 For repeatable network tests, run `python3 test/sites.py` in another terminal. This serves test pages on loopback port 8891 through the emulator's slirp host address. It is only a test origin. The fixture package changes the first home link to that origin.
 
 ```sh
@@ -61,7 +75,7 @@ for board in el71 s75; do
 done
 ```
 
-Inspect tmp/*-resources.png for the green JS 42 heading, orange and teal PNG and wrapped table. The Loop, Large and Plain links exercise interruption, fallback and a literal script tag in text/plain.
+Inspect `tmp/*-resources.png` for the green JS 42 heading, orange and teal PNG and wrapped table. The Forms link uses a delayed timer, a JSON response, a visit counter, and GET and POST forms. In `tmp/*-form.png` look for Timer OK, Visit 1 and JSON 73. POST runs before reloading the page with cookies enabled. GET runs after reload and should display the edited value and Cookie yes. The Loop, Large and Plain links exercise interruption, fallback and a literal script tag in text/plain.
 
 ## Footprint and limits
 
@@ -69,16 +83,15 @@ Measured on the EL71 and S75 emulators with the default installed apps. Sizes in
 
 | Measurement | Standard | Static |
 | --- | ---: | ---: |
-| pkg89 download | 1,655,770 | 1,241,347 |
-| Installed code reported by FW89 | 2,555,132 | 1,953,004 |
-| ELF .data + .bss | 27,288 | 5,828 |
-| S75 module store free, KiB | 952 | 1,548 |
-| EL71 module store free, KiB | 8,976 | 9,572 |
+| pkg89 download | 1,661,287 | 1,245,219 |
+| Installed code reported by FW89 | 2,563,180 | 1,959,028 |
+| ELF .data + .bss | 28,064 | 6,604 |
+| Files install, KiB programmed (EL71) | 2,552 | 1,956 |
 
-The wide page with CSS and PNG peaked at 800,299 bytes of tracked renderer allocations on EL71 with scripts disabled and 872,634 with scripts enabled. S75 measured 798,720 and 871,055. Static Hacker News used 1,568,596 bytes on EL71. These peaks include the renderer's allocation headers. Additional costs include two RGB565 surfaces (236,160 bytes on EL71 and 67,584 on S75), a 128 KiB worker stack, a 32 KiB fetch stack during requests, HTML, link copies, network/TLS buffers, SDK decoder memory, allocator overhead and the UI.
+The wide page without subresources peaked at 644,714 bytes of tracked renderer allocations on EL71 with scripts disabled and 719,280 with scripts enabled. S75 measured 643,135 and 717,701. At first paint with scripts, CSS and PNG the figures were 875,942 and 874,363 bytes respectively. These peaks include the renderer's allocation headers. Additional costs include two RGB565 surfaces (236,160 bytes on EL71 and 67,584 on S75), a 128 KiB worker stack, a 32 KiB fetch stack during requests, HTML, link copies, network/TLS buffers, SDK decoder memory, allocator overhead, the UI and about 42 KiB when the optional site store is allocated.
 
 * The renderer has a 6 MiB allocation budget per document. A failed allocation discards the page engine and tries text. The worker owns the engine and all its mutable state. Closing waits for worker and network cleanup before the installed module is unmapped.
 * The page body limit is 384 KiB. Input may be truncated. Resources over 96 KiB are rejected. Links are capped at 192 in graphics and 32 in text. History holds eight addresses.
-* QuickJS uses a 1 MiB heap limit and a 56 KiB stack limit. Its interrupt handler checks a 2.5 second rendering deadline excluding resource waits. This is a cooperative check. Script execution is limited to the initial render and a short event dispatch period.
-* This is an experimental reader for HTML, text and links. Complex web apps, form submission, streaming, persistent cookies, web storage and general background JavaScript are outside the implemented feature set. Font coverage is limited. The native engine shares firmware memory and has no browser process sandbox. Use trusted pages and keep scripts off for ordinary reading.
-* Verification used emulation and packages installed during flash creation. Physical phones and installation through the on-device Files UI remain untested.
+* QuickJS uses a 1 MiB heap limit and a 56 KiB stack limit. Its interrupt handler checks a 2.5 second rendering deadline excluding resource waits. This is a cooperative check. Each idle dispatch has a separate 250 ms interrupt deadline.
+* This is an experimental browser. Sites requiring modern web APIs, cross-origin resources, extensive live updates, streaming or service workers may render incompletely or fail. Font coverage is limited. The native engine shares firmware memory and has no browser process sandbox. Use trusted pages and keep scripts off for ordinary reading.
+* Verification used EL71 and S75 emulators, including packages installed through Files and packages preinstalled during flash creation. No physical phone was available for verification.

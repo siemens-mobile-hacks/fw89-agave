@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * One HTTP/1.1 GET on a thread (fetch.c): the app starts it, polls its progress and joins it
+ * One HTTP/1.1 GET or URL-encoded POST on a thread (fetch.c): the app starts it, polls its progress and joins it
  * when done. It resolves, connects, secures (https: the SDK's TLS client, fw89/tls.h), sends
  * the request and reads the answer into one buffer of at most FETCH_MAX bytes; status, headers
  * of interest and errors come back in the result.
@@ -14,6 +14,7 @@
 #include <fw89/tls.h>
 
 #include "url.h"
+#include "sites.h"
 
 #define FETCH_MAX         (384u * 1024u) /* body bytes kept; the rest of a longer page is dropped */
 #define FETCH_HEADERS_MAX 12288          /* bytes of status line and headers read */
@@ -38,6 +39,8 @@ struct fetch_progress {
 };
 
 struct fetch_result {
+	char cookies[4][COOKIE_MAX];
+	unsigned cookie_count;
 	int status;      /* the HTTP status code, 0 when the answer wasn't HTTP */
 	char reason[32]; /* the status line's text */
 	char location[URL_MAX + 1];
@@ -57,9 +60,9 @@ struct fetch_result {
 
 typedef struct fetch fetch;
 
-/* Starts the GET of u on a thread. prio > 0 sets the thread's priority (SCHED_FIFO). NULL with
+/* Starts the request of u on a thread. prio > 0 sets the thread's priority (SCHED_FIFO). NULL with
  *err set on failure. */
-fetch *fetch_start(const struct url *u, int prio, int *err);
+fetch *fetch_start(const struct url *u, const char *post, const char *cookies, int prio, int *err);
 void fetch_get(fetch *f, struct fetch_progress *out);
 /* Asks the thread to stop at its next socket call. */
 void fetch_cancel(fetch *f);

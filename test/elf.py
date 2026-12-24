@@ -9,6 +9,13 @@ from elf32 import Elf
 
 def contents(path):
     elf = Elf(Path(path).read_bytes())
+    if path.name == "agave.elf":
+        exports = {s.name for s in elf.symbols if s.defined}
+        if build.name == "build-static":
+            if any(name.startswith(("JS_", "__JS_")) for name in exports):
+                raise SystemExit("JavaScript VM linked into static package")
+        elif "JS_Eval" not in exports:
+            raise SystemExit("missing JavaScript evaluator")
     sections = [(s.name, s.addr, s.size, s.data)
                 for s in elf.sections if s.alloc or s.name.startswith(".fw89")]
     relocations = [(section, offset, kind, sym.shndx, sym.value, sym.type, sym.bind,

@@ -29,7 +29,7 @@ struct fetch {
 	bool cancel;
 	struct fetch_progress p;
 	struct fetch_result res;
-	char request[URL_MAX + 384];
+	char request[URL_MAX + 512 + FORM_MAX + 1024];
 	struct url url;
 	fw89_tls *tls;     /* from the handshake to the end of the fetch */
 	uint32_t received; /* fw89_tls_received() when last looked at */
@@ -357,7 +357,10 @@ static void parse_headers(struct fetch_result *res, char *buf, size_t header_len
 				char *value = trim(colon + 1);
 				size_t name_n = (size_t)(colon - line);
 
-				if (iequals(line, name_n, "content-length")) {
+				if (iequals(line, name_n, "set-cookie") && res->cookie_count < 4 &&
+				        strlen(value) < COOKIE_MAX) {
+					strcpy(res->cookies[res->cookie_count++], value);
+				} else if (iequals(line, name_n, "content-length")) {
 					res->content_length = strtoul(value, NULL, 10);
 				} else if (iequals(line, name_n, "content-encoding")) {
 					res->gzip = !strcasecmp(value, "gzip");
@@ -611,7 +614,7 @@ out:
 	return NULL;
 }
 
-fetch *fetch_start(const struct url *u, int prio, int *err) {
+fetch *fetch_start(const struct url *u, const char *post, const char *cookies, int prio, int *err) {
 	struct fetch *f = calloc(1, sizeof(*f));
 	pthread_attr_t attr;
 	int r;
@@ -620,15 +623,25 @@ fetch *fetch_start(const struct url *u, int prio, int *err) {
 	if (!f)
 		return NULL;
 	f->url = *u;
-	snprintf(f->request, sizeof(f->request),
-	        "GET %s HTTP/1.1\r\n"
+	char headers[128] = "";
+	if (post)
+		snprintf(headers, sizeof(headers),
+		        "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %u\r\n",
+		        (unsigned)strlen(post));
+	int bytes = snprintf(f->request, sizeof(f->request),
+	        "%s %s HTTP/1.1\r\n"
 	        "Host: %s%s%s\r\n"
-	        "User-Agent: FW89-Agave/1.0\r\n"
+	        "User-Agent: FW89-Agave/1.1\r\n"
 	        "Accept: text/html, text/plain;q=0.9, */*;q=0.5\r\n"
 	        "Accept-Encoding: gzip\r\n"
-	        "Connection: close\r\n"
-	        "\r\n",
-	        u->path, u->host, u->port[0] ? ":" : "", u->port);
+	        "%s%s%s%sConnection: close\r\n\r\n%s",
+	        post ? "POST" : "GET", u->path, u->host, u->port[0] ? ":" : "", u->port, headers,
+	        *cookies ? "Cookie: " : "", cookies, *cookies ? "\r\n" : "", post ? post : "");
+	if (bytes < 0 || (size_t)bytes >= sizeof(f->request)) {
+		free(f);
+		*err = -E2BIG;
+		return NULL;
+	}
 	pthread_mutex_init(&f->lock, NULL);
 	pthread_attr_init(&attr);
 	pthread_attr_setstacksize(&attr, FETCH_STACK_SIZE);

@@ -93,16 +93,171 @@ extern "C" void ag_limit() {
 extern "C" void ag_limit() {
 }
 #endif
+#include "HTMLInputElement.h"
+#include "HTMLSelectElement.h"
+#include "HTMLTextAreaElement.h"
+#include "HTMLFormElement.h"
+#include "HTMLButtonElement.h"
+
+extern "C" int page_control(const char *, const char *, int, int, int, int, int);
+static HTMLGenericFormElement *controls[192];
+
 extern "C" void ag_links(MaCrossView *v) {
 	Document *doc = v->view->mainframe()->document();
 	if (!doc)
 		return;
+	for (auto &c : controls) {
+		if (c)
+			c->deref();
+		c = nullptr;
+	}
 	for (Node *n = doc->firstChild(); n; n = n->traverseNextNode(doc)) {
-		if (!n->isLink() || !n->hasTagName(HTMLNames::aTag) || !n->renderer())
+		if (!n->renderer())
 			continue;
-		HTMLAnchorElement *a = static_cast<HTMLAnchorElement *>(n);
-		IntRect r = a->getRect();
-		page_link(a->href().utf8().data(), a->textContent().utf8().data(), r.x(), r.y(), r.width(),
-		        r.height());
+		if (n->isLink() && n->hasTagName(HTMLNames::aTag)) {
+			auto a = static_cast<HTMLAnchorElement *>(n);
+			IntRect r = a->getRect();
+			page_link(a->href().utf8().data(), a->textContent().utf8().data(), r.x(), r.y(),
+			        r.width(), r.height());
+			continue;
+		}
+		String label, value;
+		int kind = 1;
+		if (n->hasTagName(HTMLNames::inputTag)) {
+			auto field = static_cast<HTMLInputElement *>(n);
+			if (field->type() == "hidden" || field->type() == "file")
+				continue;
+			if (field->isTextField()) {
+				kind = field->type() == "password" ? 3 : 2;
+				if (kind == 2)
+					value = field->value();
+				label = field->name();
+				if (label.isEmpty())
+					label = field->type();
+			} else if (field->isTextButton())
+				label = field->value();
+			else
+				label = field->name();
+		} else if (n->hasTagName(HTMLNames::textareaTag)) {
+			auto field = static_cast<HTMLTextAreaElement *>(n);
+			kind = 2;
+			value = field->value();
+			label = field->name();
+		} else if (n->hasTagName(HTMLNames::selectTag)) {
+			label = static_cast<HTMLSelectElement *>(n)->value();
+		} else if (n->hasTagName(HTMLNames::buttonTag))
+			label = n->textContent();
+		else
+			continue;
+		auto c = static_cast<HTMLGenericFormElement *>(n);
+		if (c->disabled() || (kind > 1 && c->isReadOnlyControl()))
+			continue;
+		if (label.isEmpty())
+			label = kind == 1 ? "Button" : "Edit";
+		IntRect r = c->getRect();
+		int index = page_control(label.utf8().data(), value.utf8().data(), kind, r.x(), r.y(),
+		        r.width(), r.height());
+		if (index >= 0) {
+			controls[index] = c;
+			c->ref();
+		}
 	}
 }
+extern "C" void ag_activate(int index, const char *text, bool submit) {
+	auto c = controls[index];
+	if (!c || !c->inDocument() || c->disabled())
+		return;
+	if (submit) {
+		if (c->form())
+			c->form()->submitClick(nullptr);
+		return;
+	}
+	if (text) {
+		String value = String::fromUTF8(text);
+		if (c->hasTagName(HTMLNames::inputTag))
+			static_cast<HTMLInputElement *>(c)->setValue(value);
+		else if (c->hasTagName(HTMLNames::textareaTag))
+			static_cast<HTMLTextAreaElement *>(c)->setValue(value);
+		c->onChange();
+	} else if (c->hasTagName(HTMLNames::selectTag)) {
+		auto s = static_cast<HTMLSelectElement *>(c);
+		if (s->length())
+			s->setSelectedIndex((s->selectedIndex() + 1) % s->length(), true, true);
+	} else
+		c->click();
+}
+#if ENABLE(QJS)
+extern "C" const char *page_storage_read();
+extern "C" int page_storage_write(const char *);
+static JSValue store(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+	if (argc != 1)
+		return JS_FALSE;
+	const char *json = JS_ToCString(ctx, argv[0]);
+	if (!json)
+		return JS_EXCEPTION;
+	int ret = page_storage_write(json);
+	JS_FreeCString(ctx, json);
+	return JS_NewBool(ctx, ret == 0);
+}
+extern "C" int page_fetch(const char *, const char **, int *);
+static JSValue fetch_text(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+	if (argc != 1)
+		return JS_NULL;
+	const char *url = JS_ToCString(ctx, argv[0]);
+	if (!url)
+		return JS_EXCEPTION;
+	const char *bytes = nullptr;
+	int status = 0;
+	int length = page_fetch(url, &bytes, &status);
+	JS_FreeCString(ctx, url);
+	if (length < 0)
+		return JS_NULL;
+	JSValue pair = JS_NewArray(ctx);
+	JS_SetPropertyUint32(ctx, pair, 0, JS_NewInt32(ctx, status));
+	JS_SetPropertyUint32(ctx, pair, 1, JS_NewStringLen(ctx, bytes, length));
+	return pair;
+}
+extern "C" void ag_storage(void *context) {
+	auto ctx = static_cast<JSContext *>(context);
+	const char *saved = page_storage_read();
+
+	// Pass data as a string argument. Never evaluate bytes read from flash.
+	static const char api[] = R"JS((function(saved,write,read){
+   globalThis.fetch=async function(url,options={}){
+     if(options.body || (options.method||"GET").toUpperCase()!=="GET" ||
+        options.headers || options.credentials==="omit") throw new TypeError("Unsupported request");
+     const response=read(String(url));
+     if(!response)throw new TypeError("Request unavailable");
+     const [status,body]=response;
+     return {status,ok:status>=200&&status<300,text:async()=>body,json:async()=>JSON.parse(body)};
+   };
+   if(saved===null)return;
+   const stringify=JSON.stringify, keys=Object.keys;
+   const data=Object.assign(Object.create(null), JSON.parse(saved));
+   function commit(next){
+     if(!write(stringify(next)))throw new Error("Storage quota exceeded");
+     for(const k of keys(data))delete data[k];
+     Object.assign(data,next);
+   }
+   Object.defineProperty(globalThis,"localStorage",{value:{
+     get length(){return keys(data).length},
+     key(i){return keys(data)[i]??null},
+     getItem(k){return data[String(k)]??null},
+     setItem(k,v){commit({...data,[String(k)]:String(v)})},
+     removeItem(k){let next={...data};delete next[k];commit(next)},
+     clear(){commit({})}
+   }});
+ }))JS";
+	JSValue fn = JS_Eval(ctx, api, sizeof(api) - 1, "storage", JS_EVAL_TYPE_GLOBAL);
+	JSValue args[] = {saved ? JS_NewString(ctx, saved) : JS_NULL,
+	        JS_NewCFunction(ctx, store, "write", 1), JS_NewCFunction(ctx, fetch_text, "read", 1)};
+	JSValue result = JS_Call(ctx, fn, JS_UNDEFINED, 3, args);
+	if (JS_IsException(result))
+		JS_FreeValue(ctx, JS_GetException(ctx));
+	JS_FreeValue(ctx, result);
+	JS_FreeValue(ctx, fn);
+	JS_FreeValue(ctx, args[0]);
+	JS_FreeValue(ctx, args[1]);
+	JS_FreeValue(ctx, args[2]);
+}
+#endif

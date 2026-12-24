@@ -15,6 +15,7 @@
 extern void ag_style(MaCrossView *, const char *);
 extern void ag_links(MaCrossView *);
 extern void ag_limit(void);
+extern void ag_activate(int, const char *, bool);
 
 #ifndef FIRST_LINK
 #define FIRST_LINK "https://example.com/"
@@ -89,6 +90,7 @@ static void forget_links(struct page *p) {
 		struct link *l = &p->links[--p->count];
 		free(l->url);
 		free(l->label);
+		free(l->value);
 	}
 	p->focus = -1;
 }
@@ -108,6 +110,56 @@ void page_link(const char *url, const char *label, int x, int y, int w, int h) {
 		return;
 	}
 	p->count++;
+}
+
+int page_control(const char *label, const char *value, int kind, int x, int y, int w, int h) {
+	struct page *p = active;
+	if (p->count >= MAX_LINKS)
+		return -1;
+	struct link *l = &p->links[p->count];
+	*l = (struct link){
+	        NULL, strndup(label, 100), x, y, w, h, kind, strndup(value ? value : "", 1024)};
+	if (!l->label || !l->value) {
+		free(l->label);
+		free(l->value);
+		return -1;
+	}
+	return p->count++;
+}
+const char *page_storage_read(void) {
+	return active->site_data && strcmp(active->address, HOME) ? sites_get(&active->origin) : NULL;
+}
+int page_storage_write(const char *json) {
+	return page_storage_read() ? sites_put(&active->origin, json) : -1;
+}
+void page_form(const char *target, const char *method, const char *encoded) {
+	struct page *p = active;
+	if (!p->submitting || p->form_ready)
+		return;
+	p->form_rejected = true;
+	struct url u;
+	if (!target || !encoded || strlen(encoded) > FORM_MAX || url_parse(&u, target) ||
+	        u.https != p->origin.https || strcasecmp(u.host, p->origin.host) ||
+	        url_port(&u) != url_port(&p->origin))
+		return;
+	bool post = !strcasecmp(method, "POST");
+	if (!post) {
+		u.path[strcspn(u.path, "?")] = 0;
+		if (strlen(u.path) + 1 + strlen(encoded) >= sizeof(u.path))
+			return;
+		strcat(u.path, "?");
+		strcat(u.path, encoded);
+	}
+	char buf[URL_MAX * 2];
+	url_text(&u, buf, sizeof(buf));
+	if (strlen(buf) > URL_MAX)
+		return;
+	strcpy(p->requested, buf);
+	if (post)
+		strcpy(p->body, encoded);
+	p->post = post;
+	p->form_ready = true;
+	p->form_rejected = false;
 }
 static bool image_progress(void *context, unsigned progress) {
 	return !active->stop && !active->cancel;
@@ -134,25 +186,27 @@ bool page_image(const char *bytes, size_t n, unsigned char *dst, int *w, int *h)
 }
 // Restrict optional subrequests to a small number of same-origin style sheets
 // scripts and pictures. Never allow an implicit HTTPS downgrade or a cross-origin redirect.
-int page_resource(const char *url, const char **bytes, const char **mime) {
+static int resource(const char *url, const char **bytes, const char **mime, int *http) {
 	struct page *p = active;
 	struct url u;
-	if (!p->resources || remaining <= 0 || resource_time >= 30000 || !url || url_parse(&u, url) ||
-	        !strcmp(p->address, HOME))
+	if (!p->resources || remaining <= 0 || resource_time >= 30000 || !url ||
+	        url_join(&u, &p->origin, url) || !strcmp(p->address, HOME))
 		return -1;
 	remaining--;
 	struct fetch_result r = {0};
 	uint32_t before = page_ms();
 	status(p, "Loading resource");
-	int err = download(p, &u, &r, true);
+	int err = download(p, &u, &r, 30000 - resource_time);
 	uint32_t elapsed = page_ms() - before;
 	until += elapsed;
 	resource_time += elapsed;
-	if (err || r.status != 200 || !r.body || r.truncated || r.len > 96 * 1024) {
+	if (err || (!http && r.status != 200) || !r.body || r.truncated || r.len > 96 * 1024) {
 		free(r.body);
 		return -1;
 	}
-	if (!strncasecmp(r.content_type, "text/css", 8))
+	if (http)
+		*http = r.status;
+	else if (!strncasecmp(r.content_type, "text/css", 8))
 		*mime = "text/css";
 	else if (p->script && (!strncasecmp(r.content_type, "application/javascript", 22) ||
 	                              !strncasecmp(r.content_type, "text/javascript", 15)))
@@ -173,6 +227,14 @@ int page_resource(const char *url, const char **bytes, const char **mime) {
 	p->sub = r.body;
 	*bytes = r.body;
 	return r.len;
+}
+int page_resource(const char *url, const char **bytes, const char **mime) {
+	return resource(url, bytes, mime, NULL);
+}
+int page_fetch(const char *url, const char **bytes, int *http) {
+	if (!active->script)
+		return -1;
+	return resource(url, bytes, NULL, http);
 }
 static void clear_view(struct page *p) {
 	engine_clear();
@@ -216,7 +278,7 @@ static bool get_page(struct page *p) {
 			status(p, "Invalid address");
 			return false;
 		}
-		int err = download(p, &u, &r, false);
+		int err = download(p, &u, &r, 0);
 		if (err || !r.body || !r.len) {
 			status(p, "%s",
 			        p->cancel       ? "Cancelled"
@@ -289,23 +351,81 @@ static void paint(struct page *p) {
 			for (int j = x; j < end; j++)
 				p->back[i * p->w + j] ^= 0xffff;
 	}
-	printf("agave: paint %dx%d viewport=%dx%d xy=%d,%d links=%d fit=%d js=%d peak=%u\n", size.w,
-	        size.h, p->w, p->h, p->x, p->y, p->count, p->fit, p->script, (unsigned)engine_peak());
+	if (p->cmd != TICK)
+		printf("agave: paint %dx%d viewport=%dx%d xy=%d,%d links=%d fit=%d js=%d peak=%u\n", size.w,
+		        size.h, p->w, p->h, p->x, p->y, p->count, p->fit, p->script,
+		        (unsigned)engine_peak());
 	status(p, "%s", p->focus >= 0 ? p->links[p->focus].label : p->title);
 }
 static void handle(struct page *p) {
-	if (p->cmd == OPEN && !get_page(p))
-		return;
+	if (p->cmd == CLEAR) {
+		if (!sites_clear()) {
+			status(p, "Could not clear data");
+			return;
+		}
+		p->site_data = false;
+	}
+	if (p->site_data && !sites_load()) {
+		p->site_data = false;
+		status(p, "No storage memory");
+	}
+	if (p->cmd == OPEN) {
+		p->post = false;
+		if (!get_page(p))
+			return;
+	}
 	if (!p->html)
 		return;
 	if (setjmp(escape)) {
+		p->submitting = false;
+		memset(p->input, 0, sizeof(p->input));
+		memset(p->body, 0, sizeof(p->body));
 		reader(p, "Text: page limit");
 		return;
 	}
 	until = page_ms() + 2500;
-	if (p->cmd == OPEN || p->cmd == RENDER) {
+	if (view && (p->cmd == ACTIVATE || p->cmd == TICK)) {
+		int index = p->focus;
+		if (p->cmd == ACTIVATE) {
+			index = p->dx;
+			if (index < 0 || index >= p->count || !p->links[index].kind)
+				return;
+			p->submitting = true;
+			p->form_ready = false;
+			p->form_rejected = false;
+			ag_activate(index, p->dy == 1 ? p->input : NULL, p->dy == 2);
+			p->submitting = false;
+			memset(p->input, 0, sizeof(p->input));
+		} else {
+			p->ticks--;
+			until = page_ms() + 250;
+		}
+		macross_event_dispatch();
+		if (p->cmd == ACTIVATE && p->form_ready) {
+			bool loaded = get_page(p);
+			memset(p->body, 0, sizeof(p->body));
+			p->post = false;
+			if (!loaded)
+				return;
+			p->cmd = OPEN;
+			until = page_ms() + 2500;
+		} else {
+			macross_view_reflow(view);
+			forget_links(p);
+			ag_links(view);
+			p->focus = index < p->count ? index : -1;
+			paint(p);
+			if (p->form_rejected) {
+				status(p, "Form blocked");
+				p->form_rejected = false;
+			}
+			return;
+		}
+	}
+	if (p->cmd == OPEN || p->cmd == RENDER || p->cmd == CLEAR) {
 		clear_view(p);
 		p->x = p->y = 0;
+		p->ticks = 0;
 		if (p->raw) {
 			p->text = strdup(p->html);
 			status(p, p->text ? "Plain text" : "Out of memory");
@@ -352,6 +472,7 @@ static void handle(struct page *p) {
 		}
 		macross_view_reflow(view);
 		ag_links(view);
+		p->ticks = p->script && strcmp(p->address, HOME) ? 30 : 0;
 	}
 	if (view)
 		paint(p);
@@ -367,6 +488,8 @@ static void *worker(void *arg) {
 			break;
 		pthread_mutex_unlock(&p->lock);
 		handle(p);
+		if (p->cmd != TICK)
+			sites_save();
 		pthread_mutex_lock(&p->lock);
 
 		p->cmd = IDLE;
@@ -374,6 +497,7 @@ static void *worker(void *arg) {
 	}
 	pthread_mutex_unlock(&p->lock);
 	clear_view(p);
+	sites_session_end();
 	free(p->html);
 	free(p->back);
 	pthread_mutex_destroy(&p->lock);

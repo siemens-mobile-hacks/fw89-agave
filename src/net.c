@@ -47,20 +47,25 @@ static int unpack(struct fetch_result *r) {
 static bool same_origin(struct url *a, struct url *b) {
 	return a->https == b->https && url_port(a) == url_port(b) && !strcasecmp(a->host, b->host);
 }
-int download(struct page *p, struct url *u, struct fetch_result *r, bool sub) {
+int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t resource_budget_ms) {
+	bool sub = resource_budget_ms != 0;
 	uint32_t start = page_ms();
+	bool post = !sub && p->post;
 	for (int i = 0; i < 6; i++) {
 		if (sub && !same_origin(&p->origin, u))
 			return -EPERM;
 		if (p->cancel || p->stop)
 			return -ECANCELED;
 		int err = 0;
-		fetch *f = fetch_start(u, 80, &err);
+		char cookies[1024] = "";
+		if (p->site_data)
+			sites_header(u, cookies, sizeof(cookies));
+		fetch *f = fetch_start(u, post ? p->body : NULL, cookies, 80, &err);
 		if (!f)
 			return err ? err : -ENOMEM;
 		struct fetch_progress state;
 		do {
-			if (p->cancel || p->stop || (sub && page_ms() - start > 15000)) {
+			if (p->cancel || p->stop || (sub && page_ms() - start >= resource_budget_ms)) {
 				fetch_cancel(f);
 				fetch_finish(f, r);
 				return -ECANCELED;
@@ -80,12 +85,19 @@ int download(struct page *p, struct url *u, struct fetch_result *r, bool sub) {
 		err = fetch_finish(f, r);
 		if (err)
 			return err;
+		if (p->site_data)
+			for (unsigned j = 0; j < r->cookie_count; j++)
+				sites_set(u, r->cookies[j]);
 		if (r->status < 300 || r->status >= 400)
 			return unpack(r);
 		struct url next;
 		if (!r->location[0] || r->location_long || url_join(&next, u, r->location) < 0)
 			return -EINVAL;
 		if (u->https && !next.https)
+			return -EPERM;
+		if (r->status != 307 && r->status != 308)
+			post = false;
+		if (post && !same_origin(u, &next))
 			return -EPERM;
 		*u = next;
 		free(r->body);

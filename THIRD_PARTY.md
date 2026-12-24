@@ -14,4 +14,4 @@ The port, build glue and tests use the MIT license in LICENSE. The bundled libra
 | Noto Sans | FW89 assets/fonts/sans-regular.ttf, modified subset, SIL OFL 1.1. See the font provenance in FW89. |
 | ARM toolchain | GCC 14.2.1 libgcc with the GCC Runtime Library Exception and newlib math routines under their respective permissive notices. |
 
-The Agave port changes the build configuration, the network and image backends, the JS configuration and the font loader. Changes live in src and tools. The static build also removes VM-specific sources and calls. GNU library license permissions to modify the library and debug changes apply to the linked packages.
+The Agave port changes the build configuration, the network and image backends, the form submission path, the JS configuration, storage and fetch bindings and the font loader. Changes live in src and tools. The static build also removes VM-specific sources and calls. GNU library license permissions to modify the library and debug changes apply to the linked packages.

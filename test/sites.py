@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 """Local slirp origin for the emulator test package."""
 import gzip
+from urllib.parse import parse_qs, urlsplit
+from html import escape
 import struct
 import zlib
 
@@ -28,17 +30,51 @@ PAGES = {
         <table width=800><tr><td>Left column</td><td>Right column</td></tr></table>
         <pre>ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijk</pre>
         <div style="white-space:nowrap">One two three four five six seven eight nine ten.</div>
-        <a href="/loop">Loop</a> <a href="/large">Large</a> <a href="/plain">Plain</a>
+        <a href="/loop">Loop</a> <a href="/large">Large</a> <a href="/plain">Plain</a> <a href="/forms">Forms</a>
         </body>""",
     "/colors.css": "#badge { background: #195948; color:white }",
     "/loop": "<p>Before loop</p><script>while(true){}</script><p>After loop</p>",
     "/large": "<h1>Heavy page</h1>" + "<p>Line</p>" * 14000,
+    "/sample.json": '{"value":73}',
+    "/forms": """<body><div id='badge'>No timer</div>
+        <script>
+        setTimeout(function(){document.getElementById('badge').textContent='Timer OK'},1800);
+        </script><div id='storage'>No storage</div>
+        <script>var n=Number(localStorage.getItem('visits')||0)+1;
+        localStorage.setItem('visits',n);
+        document.getElementById('storage').textContent='Visit '+n;</script>
+        <div id='json'>No fetch</div>
+        <script>fetch('/sample.json').then(r=>r.json()).then(data=>{
+          document.getElementById('json').textContent='JSON '+data.value
+        }).catch(()=>{});</script>
+        <form action='/echo' method='get'><input name='q' value='a b'><input type='submit' value='Find'></form>
+        <form action='/echo' method='post'><input name='q' value='x+y'><button type='submit'>Send</button></form>
+        </body>""",
     "/plain": "<script>while(true){}</script> plain text",
 }
 
 
 class Site(BaseHTTPRequestHandler):
+    def echo(self, fields):
+        q = escape(parse_qs(fields).get("q", [""])[0])
+        cookie = "yes" if "sample=ok" in self.headers.get("Cookie", "") else "no"
+        result = f"<p>{self.command} {q}</p><p>Cookie {cookie}</p>".encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(result)))
+        self.end_headers()
+        self.wfile.write(result)
+
+    def do_POST(self):
+        if self.path == "/echo":
+            self.echo(self.rfile.read(int(self.headers["Content-Length"])).decode())
+        else:
+            self.send_error(404)
+
     def do_GET(self):
+        if self.path.startswith("/echo?"):
+            self.echo(urlsplit(self.path).query)
+            return
         if self.path == "/":
             self.send_response(302)
             self.send_header("Location", "/wide")
@@ -52,6 +88,8 @@ class Site(BaseHTTPRequestHandler):
         data = gzip.compress(body if isinstance(body, bytes) else body.encode())
         self.send_response(200)
         self.send_header("Content-Type", mime.get(self.path, "text/html"))
+        if self.path == "/forms":
+            self.send_header("Set-Cookie", "sample=ok; Max-Age=3600; Path=/; HttpOnly")
         self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
