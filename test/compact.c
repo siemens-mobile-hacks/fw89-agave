@@ -55,5 +55,12 @@ int main(void) {
 	r = pack("incomplete");
 	r.len--;
 	assert(fetch_unpack(&r) < 0);
+	r.interrupted = true;
+	assert(!fetch_unpack(&r) && r.shortened && r.truncated && !strcmp(r.body, "incomplete"));
+	free(r.body);
+	r = pack("corrupt");
+	r.interrupted = true;
+	r.body[r.len - 8] ^= 1;
+	assert(fetch_unpack(&r) < 0);
 	free(r.body);
 }

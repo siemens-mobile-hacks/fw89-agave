@@ -9,15 +9,17 @@ OBJ = $(addprefix $(B)/,app.o meter.o downloads.o page.o library.o arena.o compa
 FLAGS = -I$(B)/ON -I$(B)/src/include -I$(Z) -DZ_SOLO -MMD -MP -Wall
 $(OUT): $(B)/agave.elf tools/compact.py
 	python3 tools/compact.py $< $(B)/small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.10 --title Agave $(B)/small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.11 --title Agave $(B)/small.elf
 $(B)/agave.elf: $(OBJ) $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $@ $^
 $(B)/%.o: src/%.c $(B)/renderer.o
 	$(PKG) cc --sdk $(SDK) $(FLAGS) -c $< -o $@
 $(B)/%.o: $(Z)/%.c $(B)/renderer.o
 	$(PKG) cc --sdk $(SDK) $(FLAGS) -c $< -o $@
-$(B)/renderer.o: tools/hooks.py tools/link.sh tools/engine.ld src/support.c src/jump.S src/port.cpp src/image.h $(B)/compiled
+$(B)/renderer.o: tools/hooks.py tools/link.sh tools/engine.ld src/support.c src/jump.S src/port.cpp src/image.h src/phone_font.h $(B)/compiled
 	python3 tools/hooks.py $(B)
+	cp src/phone_font.h $(B)/picasso/src/phone_font.h
+	ninja -C $(B)/ps -j8
 	cp src/image.h $(B)/src/src/webcore/platform/picasso/PhoneImage.h
 	cp src/port.cpp $(B)/src/src/webcore/platform/network/curl/ResourceHandleManagerCurl.cpp
 	ninja -C $(B)/ON -j12
@@ -33,17 +35,19 @@ $(B)/compiled: $(B)/prepared tools/compile.sh
 	touch $@
 -include $(OBJ:.o=.d)
 
+$(B)/pan.o: src/page.c $(B)/renderer.o
+	$(PKG) cc --sdk $(SDK) $(FLAGS) -DFIRST_LINK='"http://fw89.test/"' -c $< -o $@
 $(B)/reference.o: FLAGS += -DAGAVE_FULL_PAINT
 $(B)/reference.o $(B)/fixture.o: src/page.c $(B)/renderer.o
 	$(PKG) cc --sdk $(SDK) $(FLAGS) -DAGAVE_VERIFY_SAVES -DFIRST_LINK='"http://10.0.2.2:8891/"' -c $< -o $@
 $(B)/timed.o: src/app.c $(B)/renderer.o
 	$(PKG) cc --sdk $(SDK) $(FLAGS) -DAGAVE_TIMING -c $< -o $@
 -include $(B)/timed.d
-$(B)/fixture.pkg89 $(B)/reference.pkg89: $(B)/%.pkg89: $(filter-out $(B)/app.o $(B)/page.o,$(OBJ)) $(B)/timed.o $(B)/%.o $(B)/renderer.o
+$(B)/pan.pkg89 $(B)/fixture.pkg89 $(B)/reference.pkg89: $(B)/%.pkg89: $(filter-out $(B)/app.o $(B)/page.o,$(OBJ)) $(B)/timed.o $(B)/%.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/$*.elf $^
 	python3 tools/compact.py $(B)/$*.elf $(B)/$*-small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.10 --title Agave $(B)/$*-small.elf
--include $(B)/fixture.d $(B)/reference.d
+	$(PKG) pkg -o $@ --name agave --version 1.11 --title Agave $(B)/$*-small.elf
+-include $(B)/pan.d $(B)/fixture.d $(B)/reference.d
 
 .PHONY: check
 check: $(OUT)
@@ -56,6 +60,8 @@ check: $(OUT)
 	$(B)/sites-test
 	$(CC) -std=gnu17 -Wall -ffunction-sections -Wl,--gc-sections -Isrc -idirafter $(SDK)/include src/net.c src/compact.c test/compact.c -lz -o $(B)/compact-test
 	$(B)/compact-test
+	$(CC) -std=gnu17 -Wall -Isrc -idirafter $(SDK)/include src/net.c src/compact.c src/url.c test/retry.c -lz -o $(B)/retry-test
+	$(B)/retry-test
 	$(CC) -std=gnu17 -Wall -ffunction-sections -Wl,--gc-sections -Isrc -idirafter $(SDK)/include -DDOWNLOADS='"downloads"' src/library.c src/url.c test/transfer.c -lpthread -o $(B)/transfer-test
 	cd $(B) && ./transfer-test
 
@@ -64,7 +70,7 @@ $(B)/live.o: src/app.c test/live.h $(B)/renderer.o
 $(B)/live.pkg89: $(filter-out $(B)/app.o,$(OBJ)) $(B)/live.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/live.elf $^
 	python3 tools/compact.py $(B)/live.elf $(B)/live-small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.10 --title Agave $(B)/live-small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.11 --title Agave $(B)/live-small.elf
 -include $(B)/live.d
 
 $(B)/popular.h: test/popular.txt
@@ -74,7 +80,7 @@ $(B)/popular.o: src/app.c $(B)/popular.h $(B)/renderer.o
 $(B)/popular.pkg89: $(filter-out $(B)/app.o,$(OBJ)) $(B)/popular.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/popular.elf $^
 	python3 tools/compact.py $(B)/popular.elf $(B)/popular-small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.10 --title Agave $(B)/popular-small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.11 --title Agave $(B)/popular-small.elf
 -include $(B)/popular.d
 
 # Saved-response tests use the normal decoder, with the page's network calls replaced.
@@ -85,5 +91,5 @@ $(B)/offline.o: test/offline.c $(B)/popular.h $(B)/renderer.o
 $(B)/offline.pkg89: $(filter-out $(B)/app.o $(B)/page.o,$(OBJ)) $(B)/popular.o $(B)/offline-page.o $(B)/offline.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/offline.elf $^
 	python3 tools/compact.py $(B)/offline.elf $(B)/offline-small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.10 --title Agave $(B)/offline-small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.11 --title Agave $(B)/offline-small.elf
 -include $(B)/offline-page.d $(B)/offline.d

@@ -59,7 +59,8 @@ struct fetch_result {
 	bool chunked, has_length, bad_length, attachment, offer;
 	char saved[OUTPUT_MAX];
 	bool gzip, unsupported, shortened;
-	bool truncated;    /* more than FETCH_MAX bytes came: the body is cut */
+	bool truncated;    /* page limit or incomplete HTTP framing */
+	bool interrupted;  /* only for a top-level GET of HTML with a lost connection */
 	bool no_body;      /* 1xx, 204, 304 or a HEAD-like answer: nothing to read */
 	int err;           /* 0, -ECANCELED, or the errno of the failure */
 	uint8_t tls_error; /* enum fw89_tls_error: why TLS refused (0: no TLS reason, the socket's) */
@@ -69,7 +70,7 @@ struct fetch_result {
 };
 
 /* Replace the owned body on success. A gzip stream must be complete or
-   fill the entire decoded document budget before we accept it. */
+   fill the decoded document budget, except for interrupted reader-only pages. */
 int fetch_unpack(struct fetch_result *res);
 
 enum fetch_mode {

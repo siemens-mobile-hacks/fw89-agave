@@ -681,7 +681,8 @@ static bool get_page(struct page *p) {
 	if (!p->post && strcmp(address, HOME) && r.status >= 200 && r.status < 300 &&
 	        remember(&p->library, address))
 		printf("agave: history write failed\n");
-	p->shortened = r.shortened;
+	p->interrupted = r.interrupted;
+	p->shortened = r.shortened || r.interrupted;
 	free(p->html);
 	p->html = r.body;
 	p->len = r.len;
@@ -1059,10 +1060,14 @@ static void handle(struct page *p) {
 		} else {
 			macross_view_reflow(view);
 			forget_links(p);
-			ag_links(view, p->fit ? p->h : 0);
+			int main_y = ag_links(view, p->fit ? p->h : 0);
 			p->focus = index < p->count ? index : -1;
 			if (received && p->focus >= 0 && p->y > 0)
 				p->y += p->links[index].y - old_y;
+			else if (received && p->main_y && main_y && p->y >= p->main_y)
+				// Late header images must not push the profile back off screen.
+				p->y += main_y - p->main_y;
+			p->main_y = main_y;
 			paint(p);
 			if (p->form_rejected) {
 				status(p, "Form blocked");
@@ -1086,7 +1091,8 @@ static void handle(struct page *p) {
 			return;
 		}
 		if (p->plain || p->shortened) {
-			reader(p, p->plain ? "Text view" : "Text: large page");
+			reader(p, p->interrupted ? "Partial: disconnected"
+			                         : p->plain ? "Text view" : "Text: large page");
 			return;
 		}
 		status(p, "Starting renderer");
@@ -1149,7 +1155,7 @@ static void handle(struct page *p) {
 		status(p, "Laying out page");
 		macross_view_reflow(view);
 		status(p, "Finding links");
-		p->y = ag_links(view, p->fit ? p->h : 0);
+		p->y = p->main_y = ag_links(view, p->fit ? p->h : 0);
 		status(p, "Drawing page");
 		p->ticks = p->script && strcmp(p->address, HOME) ? 30 : 0;
 	}

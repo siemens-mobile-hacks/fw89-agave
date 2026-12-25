@@ -26,7 +26,7 @@ PAGES = {
     "/perf": ('<style>body{background:#122337;color:white}a{color:#64ccff}</style>'
               '<h2>News</h2><a href="/a">First</a><br><a href="/b">Second</a><br>'
               '<a href="/c">Third</a><br><img src="/mark.png">'
-              + ''.join(f'<div><b>Report {i}</b> from the region, with details.</div>' for i in range(25))
+              + ''.join(f'<div><b>Report {i}</b> from the region, with details.</div>' for i in range(42))
               + '<a href="/end">Last</a>'),
     "/inline": """<link rel="stylesheet" href="/colors.css">
         <div id="badge">Default CSS</div>
@@ -53,7 +53,11 @@ PAGES = {
         <link rel="stylesheet" href="/colors.css">
         <body style="width:850px">
         <div id="badge">Static</div><img src="/mark.png">
-        <script>document.getElementById('badge').textContent='JS '+(6*7)</script>
+        <script>
+        if (!(document.queryCommandSupported && document.queryCommandSupported('bold')) &&
+            !(document.execCommand && document.execCommand('bold', false, '')))
+            document.getElementById('badge').textContent='JS '+(6*7);
+        </script>
         <table width=800><tr><td>Left column</td><td>Right column</td></tr></table>
         <pre>ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijk</pre>
         <div style="white-space:nowrap">One two three four five six seven eight nine ten.</div>

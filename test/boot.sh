@@ -10,10 +10,10 @@ emu(){ "$py" tools/emu/emu.py "$@"; }
 emu stop "$name" >/dev/null 2>&1 || true
 "$py" tools/fw89.py flash --board "$board" --debug --package "${PACKAGE:-$app/agave.pkg89}" --out "$app/tmp/$board.bin"
 emu start "$name" --device siemens-$board --flash "$app/tmp/$board.bin" --serial --rw
-emu wait "$name" --serial 'fw89_main: bus OK' --timeout 90
+emu wait "$name" --serial 'fw89_main: ui 0' --timeout 90
 sleep 4
 emu serial "$name" --send 'fw89 test-cfg trace=1\r'
-for key in kp_enter up left kp_enter kp_enter; do
+for key in kp_enter 7 kp_enter; do
     emu key "$name" "$key:110"
     sleep .45
 done

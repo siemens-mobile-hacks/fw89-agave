@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Route user-initiated WebCore submissions and top-frame storage to FW89."""
 from pathlib import Path
+import re
 import sys
 
 core = Path(sys.argv[1]) / "src/src/webcore"
@@ -101,3 +102,82 @@ hook("../webview/ScrollViewMC.cpp",
      "static_cast<const FrameView*>(this)->frame()->paint(context, documentDirtyRect);",
      'extern "C" void ag_restore_edge(void);',
      '    if (!parent()) ag_restore_edge();')
+
+
+# Replace complete functions in the pinned sources, including on incremental builds.
+def body(name, function, implementation, params=r"[^;{}]*?"):
+    path = core / (name + ".cpp")
+    old = path.read_text()
+    pattern = r"(^[^\n{}]*?\b" + re.escape(function) + r"\(" + params + r"\)\s*(?:const\s*)?\{)[\s\S]*?^}"
+    new, n = re.subn(pattern, lambda m: m[1] + "\n" + implementation + "\n}", old, flags=re.M)
+    if n != 1:
+        raise RuntimeError(f"{name} {function}: {n} definitions")
+    if new != old:
+        path.write_text(new)
+
+
+# Keypad entry goes through fw89_editor_push and setValue(). Keep form controls,
+# DOM ranges, markup and selection queries. Never advertise rich editing to JS.
+for method in ("execCommand", "queryCommandEnabled", "queryCommandIndeterm",
+               "queryCommandState", "queryCommandSupported", "inDesignMode"):
+    body("dom/Document", "Document::" + method, "    return false;")
+body("dom/Document", "Document::queryCommandValue", "    return String();")
+body("dom/Document", "Document::setDesignMode", "")
+body("page/Frame", "Frame::isContentEditable", "    return false;")
+for method in ("isContentEditable", "isContentRichlyEditable"):
+    body("html/HTMLElement", "HTMLElement::" + method, "    return false;")
+body("html/HTMLElement", "HTMLElement::contentEditable", '    return "false";')
+for method in ("canEditRichly", "execCommand", "insertTextWithoutSendingTextEvent",
+               "insertLineBreak", "insertParagraphSeparator", "deleteWithDirection"):
+    body("editing/Editor", "Editor::" + method, "    return false;")
+for method in ("replaceSelectionWithFragment", "applyStyle", "applyParagraphStyle",
+               "deleteRange", "indent", "outdent"):
+    body("editing/Editor", "Editor::" + method, "")
+
+# Drag/keyboard deletion and formatting would otherwise keep the entire
+# composite edit command graph reachable through Editor's virtual methods.
+body("page/Frame", "Frame::computeAndSetTypingStyle", "")
+body("editing/Editor", "Editor::deleteSelectionWithSmartDelete", "", "bool smartDelete")
+
+# Measure and paint from the same firmware glyph. Respect WebCore's positioning
+# including word spacing, letter spacing and justification.
+ps = "platform/picasso/"
+body(ps + "FontDataPS", "FontData::platformInit", """    int metrics[4];
+    ag_face(m_font.hfont(), metrics);
+    m_ascent = metrics[0];
+    m_lineSpacing = metrics[1];
+    m_descent = m_lineSpacing - m_ascent;
+    m_xHeight = metrics[2];
+    m_spaceWidth = metrics[3];
+    m_lineGap = 0;
+    m_unitsPerEm = m_lineSpacing;""")
+body(ps + "FontDataPS", "FontData::platformWidthForGlyph",
+     "    return m_font.size() ? ag_advance(m_font.hfont(), glyph) : 0;")
+body(ps + "FontPS", "Font::drawGlyphs", """    if (!font->m_font.size() || graphicsContext->paintingDisabled())
+        return;
+    Color color = graphicsContext->fillColor();
+    if (!color.alpha())
+        return;
+    unsigned rgba = (unsigned(color.red()) << 24) | (color.green() << 16) |
+                    (color.blue() << 8) | color.alpha();
+    ps_context *gc = graphicsContext->platformContext();
+    int style = ag_face(font->m_font.hfont(), nullptr);
+    ps_point origin = { point.x(), point.y() };
+    ps_world_to_viewport(gc, &origin);
+    for (int i = from; i < from + numGlyphs; ++i) {
+        ag_bitmap_text(gc, style, origin.x, origin.y, rgba, glyphBuffer.glyphAt(i));
+        origin.x += glyphBuffer.advanceAt(i);
+    }""")
+for name in ("FontPS", "FontDataPS"):
+    path = core / (ps + name + ".cpp")
+    s = path.read_text()
+    if 'extern "C" int ag_face' not in s:
+        path.write_text(s.replace("namespace WebCore", '''extern "C" int ag_face(ps_font *, int *);
+extern "C" int ag_advance(ps_font *, unsigned);
+extern "C" void ag_bitmap_text(ps_context *, int, float, float, unsigned, unsigned);
+namespace WebCore''', 1))
+
+api = Path(sys.argv[1]) / "picasso/src/picasso_font_api.cpp"
+if '#include "phone_font.h"' not in api.read_text():
+    with api.open("a") as f:
+        f.write('\n#include "phone_font.h"\n')

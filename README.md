@@ -2,7 +2,9 @@
 
 Agave as an installable FW89 keypad browser. It connects directly over HTTP or HTTPS. Rendering, text extraction, image decoding and optional JavaScript all run on the phone.
 
-**agave.pkg89** installs Agave 1.10 with QuickJS. In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
+**agave.pkg89** installs Agave 1.11 with QuickJS. **Requires FW89 with the SDK 0.74 glyph API** from branch `fw89-agave-sdk` or the matching patch in the bundle. Older firmware cannot load this package.
+
+In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
 
 ## Controls
 
@@ -24,6 +26,8 @@ Agave as an installable FW89 keypad browser. It connects directly over HTTP or H
 
 Fit width is on by default. Choose **Options → Original layout** or **Options → Fit width** to switch. If the main landmark starts a screen or more below the top, Agave scrolls to it and lists its links first. Scroll up to reach the header. It stacks table cells, wraps long strings, removes fixed widths and disables sideways navigation. If the result still exceeds the panel width, Agave uses the native text reader. Original layout restores the site's dimensions. Both modes cap CSS font sizes before layout at 16 px on EL71 and 13 px on S75. In Fit width, an image-only link with an unavailable bitmap shows its alt text or [Image]. The highlight follows each wrapped line. Changing rendering options rebuilds the document and can rerun enabled scripts.
 
+Page text uses FW89's built-in caption and body fonts, regular and strong. Agave uses the same glyph advances for wrapping and painting. It no longer embeds a TTF or links FreeType. CSS font sizes map to these two sizes. There are no custom faces, italic outlines or optional font packs in graphical mode. Characters outside the system face use a replacement glyph or question mark. Picasso still paints the rest of the page. When images above the main section load late, Agave keeps the main content or the focused link in view.
+
 With Fit width, scripts off and JS requests off, Agave removes inline scripts, templates, SVG and large inline stylesheets from the rendering copy of pages of at least 8 KiB. A blank initial viewport triggers text mode. Automatic text starts at the main landmark where available. Press 7 to see the full retained text and again to restore the automatic choice. A title alone may be all the site supplies.
 
 **JavaScript starts on** each time you launch Agave. Choose **Options → Disable JavaScript** or press **9** to turn it off for the session. Choose **Options → Enable JavaScript** or press **9** again to restore it. External scripts and requests made by scripts require **Allow JS requests**. Site data starts off.
@@ -35,6 +39,8 @@ Changing layout or JavaScript settings can reuse up to 256 KiB of downloaded ima
 ### Loading and recovery
 
 The strip above the softkeys shows the current step from host lookup and TLS through receiving the page, processing scripts and laying out the document. When the size is known, the percentage describes the current transfer or image decode. Otherwise the bar moves back and forth, with a byte count when data arrives. The full screen returns to the page when loading finishes.
+
+For HTTPS page GETs, Agave requests HTTP keep-alive and closes its socket when it reaches the declared length or final chunk. It opens a fresh connection for each request. For a top-level HTML GET interrupted after the body starts, Agave retries once on a new connection. A successful retry replaces the whole document. The two responses may differ, so Agave never joins them. After a 200 page body starts, the idle limit is 20 seconds. Incoming TLS bytes count even within an unfinished record. A second interruption can leave a usable prefix. Agave displays that text and links under **Partial: disconnected**, with no scripts or graphic rendering. It rejects invalid gzip checksums. The automatic recovery excludes POSTs, background resources and file transfers.
 
 If a page request fails, Agave keeps a scrollable error screen open with the reason, last step and requested address. **Back** restores the previous view without fetching it again. **Retry** repeats the request. After a failed POST, Agave leaves Retry unavailable to avoid duplicating a submission. **Stop** cancels loading without showing a connection error. If an HTTP error includes a readable page, Agave displays the server's page and includes its HTTP code in the title.
 
@@ -59,6 +65,8 @@ The left softkey opens Options. The default destination for downloads and saved 
 The lists are local, unencrypted files under `/data/fw89var/apps`. Addresses can include query strings. They are separate from optional site data. POST bodies, failed requests, home and file transfers are excluded from the history list.
 
 ### Interactive pages
+
+In-page rich-text editing, design mode and formatting commands are disabled. Text inputs, text areas and password fields use the firmware editor.
 
 Use 4 and 6 to focus fields and Center to edit. Password fields use the firmware secret editor. Press 3 on a field or activate a submit button. Agave uses the DOM form encoder, including hidden fields. Same-origin GET and URL-encoded POST are supported. Form bodies have a 4 KiB limit. Multipart uploads and cross-origin submissions are blocked. Back and Reload use GET and never replay a POST.
 
@@ -89,11 +97,26 @@ For network loads the page worker wakes on request completion. The HTTP parser r
 
 ## Live site tests
 
-The 1.10 archive includes timing logs, reference repaints and screenshots in performance/, the 1.9 page images and reflow tests in inline/, loading and error captures in loading/, the 1.8 scrolling tests and screenshots in scroll/, the 1.7 background download screenshots and test logs in downloads/, the 1.6 progress captures in progress/, the 1.5 controls verification in controls/, plus the feature gallery in features/index.html and the 1.4 test results in features/RESULTS.md. See [50-site survey](POPULAR.md) for 1.3 measurements and [earlier live tests](LIVE.md) for the 1.2 results. Open popular/index.html in the bundle to compare native screenshots. For extended GPRS use, build FW89 with commit `c03cbe4ab` on `fw89-agave-sdk`. This fixes a receive buffer leak in the firmware. Installing the app alone leaves the original modem code in place. The SDK ABI is unchanged.
+In 1.11, native/ contains live HTTPS results for github.com/perk11 over emulated GPRS, plus a separate HTTP replay using the FW89 Bluetooth PAN peer with cellular service off. Both use the normal browser with a test home link. For PAN the peer stops at 21,504 compressed bytes. On retry it either finishes the response or stalls again. The captures use the heading fw89.test for the replay. The source bundle omits the downloaded response and private flash images. These tests exercise recovery. They cannot establish the cause of a physical phone's disconnect.
+
+With `Connection: close` on live HTTPS, EL71 stalled at 21,774 bytes and the retry also stalled. The text reader showed 110,299 decoded bytes. After switching to keep-alive, both live requests completed on the first attempt. The following are single runs with JavaScript enabled. RAM is the renderer's tracked peak at first paint, excluding network buffers, surfaces, stacks and the cache.
+
+| Board | Decoded HTML bytes | Links | Renderer peak in bytes |
+| --- | ---: | ---: | ---: |
+| EL71 | 172,611 | 123 | 2,782,793 |
+| S75 | 172,613 | 123 | 3,151,369 |
+
+On both devices the Bluetooth replay decoded 172,597 bytes after a single interruption. With the second interruption it opened 108,263 bytes in the text reader.
+
+To compare the native font scroll cache with full repaints, run `python3 fw89-agave/test/compare_perf.py native ref11 fast11 ref11` in the extracted bundle. The 1.11 scrolling fixture has extra paragraphs to keep the last page jump within the document on both screens.
+
+The archive also includes the 1.10 timing logs, reference repaints and screenshots in performance/, the 1.9 page images and reflow tests in inline/, loading and error captures in loading/, the 1.8 scrolling tests and screenshots in scroll/, the 1.7 background download screenshots and test logs in downloads/, the 1.6 progress captures in progress/, the 1.5 controls verification in controls/, plus the feature gallery in features/index.html and the 1.4 test results in features/RESULTS.md. See [50-site survey](POPULAR.md) for 1.3 measurements and [earlier live tests](LIVE.md) for the 1.2 results. Open popular/index.html in the bundle to compare native screenshots.
 
 ## Build
 
-Tested with local FW89 main `846ec23021243d76c502f389e2fff63b9f7e2cf8`, SDK 0.73, Linux, GNU Make, Bash, Python 3.12+, CMake, Ninja, curl, GNU binutils, arm-none-eabi GCC/G++ 14.2.1 and newlib. Host checks also use the zlib development headers and library. Start in the FW89 checkout with its documented environment and your own board inputs configured.
+Use FW89 branch `fw89-agave-sdk` at `933e8976180c1d1b40b4a2a74e4acaaa94c14e2c`. Alternatively, start at main `d81a7264817470e04099bbc99b198f6b27d1f29c` and run `git apply /path/to/FW89-glyph.patch` in FW89. The GPRS fix is already upstream. Build the firmware and SDK together for the target board.
+
+Tested with SDK 0.74, Linux, GNU Make, Bash, Python 3.12+, CMake, Ninja, curl, GNU binutils, arm-none-eabi GCC/G++ 14.2.1 and newlib. Host checks also use the zlib development headers and library. Start in the FW89 checkout with its documented environment and your own board inputs configured.
 
 ```sh
 .venv/bin/python tools/fw89.py build --board el71 --board s75 --debug -j8
@@ -175,15 +198,30 @@ done
 
 Inspect `tmp/*-resources.png` for the green JS 42 heading, orange and teal PNG and wrapped table. The Forms link uses a delayed timer, a JSON response, a visit counter, and GET and POST forms. In `tmp/*-form.png` look for Timer OK, Visit 1 and JSON 73. POST runs before reloading the page with cookies enabled. GET runs after reload and should display the edited value and Cookie yes. The Loop, Large and Plain links exercise interruption, fallback and a literal script tag in text/plain.
 
+### Bluetooth stall test
+
+With the FW89 emulator Bluetooth test tools and a gzip HTML response larger than 21 KiB that fits in the browser, run the following from the app checkout. The default test expects a graphical page. For the second test use a page with readable text in the first 21 KiB. Change the board to s75 for the smaller display.
+
+```sh
+board=el71
+make -j8 FW89="$FW" build/pan.pkg89
+"$FW/.venv/bin/python" "$FW/tools/fw89.py" flash --board "$board" --debug --package "$PWD/build/pan.pkg89" --out "$PWD/tmp/$board-pan.bin"
+"$FW/.venv/bin/python" test/pan.py "$board" "tmp/$board-pan.bin" page.html.gz
+"$FW/.venv/bin/python" test/pan.py "$board" "tmp/$board-pan.bin" page.html.gz --twice
+```
+
 ## Footprint and limits
 
 Measured on the EL71 and S75 emulators with the default installed apps. Sizes in bytes except where stated. The module store includes alignment, import and installation overhead.
 
 | Measurement | Agave |
 | --- | ---: |
-| pkg89 download | 1,680,358 |
-| Installed code reported by FW89 | 2,594,620 |
-| ELF .data + .bss | 36,568 |
+| Packaged ELF | 3,393,616 |
+| pkg89 download | 1,451,830 |
+| Installed code reported by FW89 | 2,265,492 |
+| ELF .data + .bss | 39,508 |
+
+Compared with 1.10, the package shrinks by 228,528 bytes. Static data increases by 2,940 bytes including the worker's 128-entry glyph cache. During a retry the browser retains the interrupted response until it can choose a body. For the 21 KiB stall this also keeps the original receive allocation alive while the second request runs.
 
 The ARM build reserves 25,952 bytes in the app UI allocation for the six-entry download manager. An active download adds a 32 KiB thread stack, a 10,456-byte request object and an initial 12 KiB receive buffer, plus socket, filesystem and TLS costs. Peak RAM use varies with the page and the server response. A simultaneous page request has its own allocations. Gzip responses need extra decoding memory.
 

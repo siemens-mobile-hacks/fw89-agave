@@ -33,29 +33,5 @@ sed -i 's/-fPIC//g' src/build/configs.cmake
 sed -i 's/^unsigned CString::length/uint32_t CString::length/' src/src/webcore/platform/CString.cpp
 sed -i 's/ENABLE(FILESYSTEM) \&\& PLATFORM(UNIX)/ENABLE(FILESYSTEM)/' src/src/webcore/platform/filesystem/FileSystemPOSIX.cpp
 sed -i 's/\bERROR\b/XPATH_ERROR_TOKEN/g' src/src/webcore/buildQJS/XPathGrammar.cpp
-# Use the local FW89 font in memory. No font directory, external fonts or network.
-sed -i '/include (.*src\/src.cmake)/i include (${CMAKE_CURRENT_LIST_DIR}/third_party/freetype.cmake)' picasso/CMakeLists.txt
-sed -i '120c\    extern const unsigned char fw_font[], fw_end[]; int32_t error = FT_New_Memory_Face(m_impl->library, fw_font, fw_end-fw_font, 0, \&m_impl->font);' picasso/src/font/font_adapter_freetype2.cpp
-cat >picasso/src/font/font_load_freetype2.cpp <<'CPP'
-// SPDX-License-Identifier: MIT
-#include "common.h"
-#include "picasso_private.h"
-#include <ft2build.h>
-#include FT_FREETYPE_H
-static FT_Library lib;
-namespace picasso { FT_Library _get_ft_library(){return lib;} }
-bool platform_font_init(){return FT_Init_FreeType(&lib)==0;}
-void platform_font_shutdown(){FT_Done_FreeType(lib);}
-CPP
-cat >font.S <<'ASM'
-// SPDX-License-Identifier: MIT
-.section .rodata.fwfont,"a"
-.balign 4
-.global _ZN7picasso7fw_fontE, _ZN7picasso6fw_endE
-_ZN7picasso7fw_fontE:
-.incbin "assets/fonts/sans-regular.ttf"
-_ZN7picasso6fw_endE:
-ASM
-ln -s "$root/assets" assets
-arm-none-eabi-gcc -mcpu=arm926ej-s -mthumb -c font.S
+# Use the native FW89 glyphs. Keep only Picasso’s platform-independent font descriptors.
 sed -i '/^#define CONFIG_ATOMICS/d;s/tm.tm_gmtoff/0/' quickjs-2024-01-13/quickjs.c

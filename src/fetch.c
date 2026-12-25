@@ -194,6 +194,14 @@ static void heard(struct fetch *f, uint32_t *last) {
 	}
 }
 
+static unsigned read_deadline(const struct fetch *f) {
+	// A lower idle limit only after the page is underway. The TLS byte
+	// counter includes incomplete records, so a slow transfer can continue.
+	if (f->page && f->res.status == 200 && f->res.len && FETCH_TIMEOUT_MS > 20000)
+		return 20000;
+	return FETCH_TIMEOUT_MS;
+}
+
 /* Reads once: 0 with data, 1 at the end of the stream, a negative errno otherwise. *last is
    the time of the last data, for the timeout. Over TLS the client's own -EAGAIN (its socket
    wait ended without a record) counts like a timed-out recv, unless bytes of one came. */
@@ -207,7 +215,7 @@ static int recv_some(struct fetch *f, int fd, char *buf, size_t cap, size_t *len
 			n = fw89_tls_read(f->tls, buf + *len, cap - *len);
 			if (n == -EAGAIN) {
 				heard(f, last);
-				if (now_ms() - *last >= FETCH_TIMEOUT_MS)
+				if (now_ms() - *last >= read_deadline(f))
 					return -ETIMEDOUT;
 				continue;
 			}
@@ -219,7 +227,7 @@ static int recv_some(struct fetch *f, int fd, char *buf, size_t cap, size_t *len
 				if (errno == EINTR)
 					continue;
 				if (errno == EAGAIN || errno == EWOULDBLOCK) {
-					if (now_ms() - *last >= FETCH_TIMEOUT_MS)
+					if (now_ms() - *last >= read_deadline(f))
 						return -ETIMEDOUT;
 					continue;
 				}
@@ -733,6 +741,9 @@ static void *run(void *arg) {
 	limit = FETCH_MAX + header_len + 1;
 	if (res->chunked)
 		limit = 2 * FETCH_MAX + header_len + 1;
+	bool html = f->page && res->status == 200 && !res->unsupported && !res->bad_length &&
+	        (!strncasecmp(res->content_type, "text/html", 9) ||
+	                !strncasecmp(res->content_type, "application/xhtml+xml", 21));
 	size_t probe_at = 64 * 1024, chunk_offset = 0;
 	while (!res->no_body) {
 		set_bytes(f, res->len);
@@ -748,7 +759,7 @@ static void *run(void *arg) {
 				if (complete)
 					break;
 			}
-		} else if (res->content_length && res->len >= res->content_length) {
+		} else if (res->has_length && !res->bad_length && res->len >= res->content_length) {
 			res->len = res->content_length;
 			break;
 		}
@@ -767,11 +778,20 @@ static void *run(void *arg) {
 		}
 		int r = recv_some(f, fd, buf, cap, &len, &last);
 
-		if (r == 1)
+		if (r == 1) {
+			if (html && res->len && (res->chunked ||
+			        (res->has_length && res->len < res->content_length)))
+				res->interrupted = true;
 			break;
+		}
 		if (r < 0) {
-			/* A reset after data is the end of the stream for this page. */
-			err = (r == -ECONNRESET || r == -EPIPE) && res->len ? 0 : r;
+			if (html && res->len && (r == -ETIMEDOUT || r == -ECONNRESET ||
+			        r == -ENOTCONN || r == -EPIPE)) {
+				printf("agave: interrupted err=%d body=%u tls_rx=%u\n", r, (unsigned)res->len,
+				        f->tls ? (unsigned)fw89_tls_received(f->tls) : 0);
+				res->interrupted = true;
+			} else
+				err = r;
 			break;
 		}
 		res->len = len - header_len;
@@ -785,6 +805,8 @@ static void *run(void *arg) {
 			res->truncated = true;
 		res->len = dechunk(buf + header_len, res->len, NULL);
 	} else if (res->has_length && res->len < res->content_length)
+		res->truncated = true;
+	if (res->interrupted)
 		res->truncated = true;
 	if (res->len >= FETCH_MAX) {
 		res->len = FETCH_MAX;
@@ -817,7 +839,7 @@ out:
 	free(buf);
 	if (f->tls) {
 		tls_failure(f, res, err);
-		if (err) /* the close_notify is a courtesy: no waiting for a peer that isn't answering */
+		if (err || res->interrupted) /* the close_notify is a courtesy: no waiting for a peer that isn't answering */
 			set_timeout(fd, SO_SNDTIMEO, RETRY_MS);
 		fw89_tls_close(f->tls);
 		f->tls = NULL;
@@ -877,16 +899,18 @@ fetch *fetch_start(const struct url *u, const char *post, const char *cookies, e
 		snprintf(headers, sizeof(headers),
 		        "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %u\r\n",
 		        (unsigned)strlen(post));
+	// Let the HTTPS page reader finish the final TLS record before closing
+	// the socket. Content-Length or the final chunk ends a framed reply.
 	int bytes = snprintf(f->request, sizeof(f->request),
 	        "%s %s HTTP/1.1\r\n"
 	        "Host: %s%s%s\r\n"
-	        "User-Agent: FW89-Agave/1.10\r\n"
+	        "User-Agent: FW89-Agave/1.11\r\n"
 	        "Accept: text/html, text/plain;q=0.9, */*;q=0.5\r\n"
 	        "Accept-Encoding: %s\r\n"
-	        "%s%s%s%sConnection: close\r\n\r\n%s",
+	        "%s%s%s%sConnection: %s\r\n\r\n%s",
 	        post ? "POST" : "GET", u->path, u->host, u->port[0] ? ":" : "", u->port,
 	        save ? "identity" : "gzip", headers, *cookies ? "Cookie: " : "", cookies,
-	        *cookies ? "\r\n" : "", post ? post : "");
+	        *cookies ? "\r\n" : "", f->page && u->https ? "keep-alive" : "close", post ? post : "");
 	if (bytes < 0 || (size_t)bytes >= sizeof(f->request)) {
 		free(f);
 		*err = -E2BIG;

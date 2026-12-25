@@ -7,10 +7,10 @@ cmake -S picasso -B ps -G Ninja \
     -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
     -DCMAKE_C_COMPILER=arm-none-eabi-gcc \
     -DCMAKE_CXX_COMPILER=arm-none-eabi-g++ \
-    -DCMAKE_C_FLAGS="-mcpu=arm926ej-s -mthumb -Os -ffunction-sections -fdata-sections -I$PWD/nx -D__NuttX__" \
-    -DCMAKE_CXX_FLAGS="-mcpu=arm926ej-s -mthumb -Os -fno-threadsafe-statics -fpermissive -fno-exceptions -fno-rtti -fno-sized-deallocation -ffunction-sections -fdata-sections -I$PWD/nx -D__NuttX__" \
-    -DOPT_FREE_TYPE2=ON \
-    -DOPT_INTERNAL_FREETYPE=ON -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_C_FLAGS="-mcpu=arm926ej-s -mthumb -Os -ffunction-sections -fdata-sections -I$PWD/nx -I$PWD/nx/cxx -D__NuttX__" \
+    -DCMAKE_CXX_FLAGS="-mcpu=arm926ej-s -mthumb -Os -fno-threadsafe-statics -fpermissive -fno-exceptions -fno-rtti -fno-sized-deallocation -ffunction-sections -fdata-sections -I$PWD/nx -I$PWD/nx/cxx -D__NuttX__" \
+    -DOPT_FREE_TYPE2=OFF \
+    -DBUILD_SHARED_LIBS=OFF \
     -DOPT_LOW_MEMORY=ON \
     -DOPT_SYSTEM_MALLOC=ON $(printf -- '-DOPT_%s=OFF ' EXTENSIONS TESTS DEMOS FORMAT_ABGR FORMAT_ARGB FORMAT_RGBA FORMAT_RGB FORMAT_BGR FORMAT_RGB555)
 ninja -C ps -j12 -k1

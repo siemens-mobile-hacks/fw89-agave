@@ -63,8 +63,15 @@ static int decode(z_stream *z, char *buf, struct fetch_result *r) {
 			memmove(buf + start, buf + kept - tail, tail);
 			kept = start + tail;
 		}
-		if (!z->avail_in)
+		if (!z->avail_in) {
+			// Never accept a decoder error (including a bad gzip CRC). A
+			// well-formed prefix can only be shown by the text reader.
+			if (r->interrupted && kept) {
+				r->shortened = r->truncated = true;
+				break;
+			}
 			return -EIO;
+		}
 	}
 	r->len = closing ? start : kept;
 	return 0;
@@ -103,6 +110,43 @@ int fetch_unpack(struct fetch_result *r) {
 static bool same_origin(struct url *a, struct url *b) {
 	return a->https == b->https && url_port(a) == url_port(b) && !strcasecmp(a->host, b->host);
 }
+static int request(struct page *p, const struct url *u, struct fetch_result *r,
+        const char *post, const char *cookies, bool sub, bool retried, uint32_t start,
+        uint32_t resource_budget_ms, int i) {
+	int err = 0;
+	fetch *f = fetch_start(u, post, cookies,
+	        sub || p->post ? RESOURCE_REQUEST : PAGE_REQUEST, NULL, 80, &err);
+	if (!f)
+		return err ? err : -ENOMEM;
+	struct fetch_progress state;
+	do {
+		if (p->cancel || p->stop || (sub && page_ms() - start >= resource_budget_ms)) {
+			fetch_cancel(f);
+			fetch_finish(f, r);
+			return -ECANCELED;
+		}
+		fetch_wait(f, &state);
+		static const char *const steps[] = {"Looking up host", "Connecting", "TLS handshake",
+		        "Sending request", "Waiting for reply"};
+		char label[48];
+		bool body = state.bytes || state.total;
+		const char *step =
+		        post && state.state == FETCH_SENDING ? "Sending form" : steps[state.state];
+		if (sub)
+			snprintf(label, sizeof(label), "Resource %u%s%s", p->resource_no, body ? "" : " ",
+			        body ? "" : step);
+		else if (body)
+			strcpy(label, retried ? "Retry: receiving page" : "Receiving page");
+		else
+			snprintf(label, sizeof(label), "%s%s",
+			        retried ? "Retry: "
+			        : i     ? "Redirect: "
+			                : "",
+			        step);
+		progress(p, label, state.bytes, state.total);
+	} while (!state.finished);
+	return fetch_finish(f, r);
+}
 int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t resource_budget_ms) {
 	bool sub = resource_budget_ms != 0;
 	uint32_t start = page_ms();
@@ -118,38 +162,8 @@ int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t res
 		char cookies[1024] = "";
 		if (p->site_data)
 			sites_header(u, cookies, sizeof(cookies));
-		fetch *f = fetch_start(u, post ? p->body : NULL, cookies,
-		        sub || p->post ? RESOURCE_REQUEST : PAGE_REQUEST, NULL, 80, &err);
-		if (!f)
-			return err ? err : -ENOMEM;
-		struct fetch_progress state;
-		do {
-			if (p->cancel || p->stop || (sub && page_ms() - start >= resource_budget_ms)) {
-				fetch_cancel(f);
-				fetch_finish(f, r);
-				return -ECANCELED;
-			}
-			fetch_wait(f, &state);
-			static const char *const steps[] = {"Looking up host", "Connecting", "TLS handshake",
-			        "Sending request", "Waiting for reply"};
-			char label[48];
-			bool body = state.bytes || state.total;
-			const char *step =
-			        post && state.state == FETCH_SENDING ? "Sending form" : steps[state.state];
-			if (sub)
-				snprintf(label, sizeof(label), "Resource %u%s%s", p->resource_no, body ? "" : " ",
-				        body ? "" : step);
-			else if (body)
-				strcpy(label, "Receiving page");
-			else
-				snprintf(label, sizeof(label), "%s%s",
-				        retried ? "Retry: "
-				        : i     ? "Redirect: "
-				                : "",
-				        step);
-			progress(p, label, state.bytes, state.total);
-		} while (!state.finished);
-		err = fetch_finish(f, r);
+		err = request(p, u, r, post ? p->body : NULL, cookies, sub, retried, start,
+		        resource_budget_ms, i);
 		if (err)
 			return err;
 		// A peer may close right after the TLS handshake. Retry a single
@@ -160,7 +174,34 @@ int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t res
 			memset(r, 0, sizeof(*r));
 			continue;
 		}
-		if (p->site_data)
+		if (r->interrupted && !sub && !p->post && !retried) {
+			// Retain the original wire prefix until the retry succeeds. A
+			// dynamic page may change between requests. Never splice bodies.
+			retried = true;
+			status(p, "Interrupted. Retrying");
+			printf("agave: retry after %u bytes\n", (unsigned)r->len);
+			struct fetch_result *first = malloc(sizeof(*first));
+			if (first) {
+				*first = *r;
+				memset(r, 0, sizeof(*r));
+				// A single same-URL GET. Reuse the ordinary progress and
+				// cancel path, without reissuing a POST or a second retry.
+				err = request(p, u, r, NULL, cookies, false, true, start, 0, i);
+				if ((err == -ETIMEDOUT || err == -EPIPE || err == -ENOTCONN ||
+				        err == -ECONNRESET || err == -ECONNREFUSED || err == -ENETUNREACH ||
+				        err == -ENOENT || (err == -EIO && !r->tls_error) || (!err && !r->status) ||
+				        (r->interrupted && r->len < first->len)) && !p->cancel && !p->stop) {
+					free(r->body);
+					*r = *first;
+					err = 0;
+				} else
+					free(first->body);
+				free(first);
+				if (err)
+					return err;
+			}
+		}
+		if (p->site_data && !r->interrupted)
 			for (unsigned j = 0; j < r->cookie_count; j++)
 				sites_set(u, r->cookies[j]);
 		if (r->status < 300 || r->status >= 400) {

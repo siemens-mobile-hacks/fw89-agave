@@ -39,11 +39,11 @@ struct page {
 	pthread_cond_t ready;
 	atomic_bool stop, cancel;
 	enum command cmd;
-	int w, h, dx, dy, focus, x, y;
+	int w, h, dx, dy, focus, x, y, main_y;
 	bool fit, script, inline_images, styles, resources, plain, changed, raw, loaded, shortened;
 	uint32_t received, total;
 	unsigned resource_no;
-	bool failed_post;
+	bool failed_post, interrupted;
 	char error[URL_MAX + 320];
 	char requested[URL_MAX + 1], address[URL_MAX + 1], status[96], title[64];
 	uint16_t *back;

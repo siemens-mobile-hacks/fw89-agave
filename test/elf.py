@@ -13,6 +13,13 @@ def contents(path):
         exports = {s.name for s in elf.symbols if s.defined}
         if "JS_Eval" not in exports:
             raise SystemExit("missing JavaScript evaluator")
+        if "fw89_text_glyph" not in elf.undefined():
+            raise SystemExit("missing firmware glyph import")
+        commands = ("ApplyStyleCommand", "ReplaceSelectionCommand", "InsertTextCommand")
+        for name in exports:
+            if name.startswith(("FT_", "_ZN7picasso7fw_font")) or any(
+                    f"{len(cls)}{cls}" in name for cls in commands):
+                raise SystemExit(f"unexpected font or editor dependency {name}")
     sections = [(s.name, s.addr, s.size, s.data)
                 for s in elf.sections if s.alloc or s.name.startswith(".fw89")]
     relocations = [(section, offset, kind, sym.shndx, sym.value, sym.type, sym.bind,
