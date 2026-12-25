@@ -36,6 +36,7 @@ struct ui {
 	unsigned idle, editing;
 #ifdef AGAVE_TIMING
 	uint32_t submitted;
+	bool timing_render;
 #endif
 	struct fw89_key queued;
 	enum navigation {
@@ -106,18 +107,44 @@ static void chunk(struct ui *u, size_t start) {
 	u->chunk[n] = 0;
 }
 static void poll_page(void *);
+static void quick_poll(void *ctx) {
+	struct ui *u = ctx;
+	// Progress and downloads continue on the regular 100 ms timer.
+	pthread_mutex_lock(&u->p->lock);
+	bool done = u->p->changed;
+	pthread_mutex_unlock(&u->p->lock);
+	if (done && u->busy)
+		poll_page(u);
+}
 static void submit(struct ui *u, enum command cmd, int dx, int dy) {
 	struct page *p = u->p;
 	if (u->busy)
 		return;
+#ifdef AGAVE_TIMING
+	u->timing_render = cmd == RENDER;
+	u->submitted = cmd == FOCUS || cmd == STEP || cmd == MOVE || u->timing_render ? fw89_ms() : 0;
+#endif
+	int top, bottom;
+	if (focus_visible(p, cmd, dx, dy, &top, &bottom)) {
+		u->idle = 0;
+		snprintf(u->caption, sizeof(u->caption), "%s", p->links[p->focus].label);
+		fw89_title(u->screen, u->caption);
+		if (bottom > top) {
+			memcpy(u->pixels + top * p->w, p->back + top * p->w, (bottom - top) * p->w * 2);
+			fw89_el_refresh_area(u->screen, u->image, 0, top, p->w, bottom - top);
+		}
+#ifdef AGAVE_TIMING
+		printf("agave: navigation %u ms focus=%d y=%d x=%d links=%d fit=%d js=%d\n",
+		        (unsigned)(fw89_ms() - u->submitted), p->focus, p->y, p->x, p->count, p->fit,
+		        p->script);
+#endif
+		return;
+	}
 	pthread_mutex_lock(&p->lock);
 	p->dx = dx;
 	p->dy = dy;
 	p->cmd = cmd;
 	u->moving = cmd == MOVE || cmd == FOCUS || cmd == STEP;
-#ifdef AGAVE_TIMING
-	u->submitted = u->moving ? fw89_ms() : 0;
-#endif
 	p->changed = false;
 	p->offer = false;
 	p->loaded = false;
@@ -130,8 +157,8 @@ static void submit(struct ui *u, enum command cmd, int dx, int dy) {
 	u->idle = 0;
 	pthread_cond_signal(&p->ready);
 	pthread_mutex_unlock(&p->lock);
-	if (u->moving && !u->fast)
-		u->fast = fw89_timer_start(u->app, 20, true, poll_page, u);
+	if ((u->moving || cmd == RENDER || cmd == ACTIVATE) && !u->fast)
+		u->fast = fw89_timer_start(u->app, u->moving ? 10 : 20, true, quick_poll, u);
 	u->loading =
 	        cmd == OPEN || cmd == RENDER || cmd == SAVE_PAGE || cmd == ACTIVATE || cmd == CLEAR;
 	if (u->loading) {
@@ -165,9 +192,13 @@ static void confirm_download(fw89_screen *s, bool yes) {
 		fw89_screen_rebuild(s);
 	}
 }
-static void poll_page(void *ctx) {
+static void regular_poll(void *ctx) {
 	struct ui *u = ctx;
 	downloads_poll(&u->manager);
+	poll_page(ctx);
+}
+static void poll_page(void *ctx) {
+	struct ui *u = ctx;
 	struct page *p = u->p;
 	if (!u->busy) {
 		if (!u->failed && !u->paused && !u->overlay && !u->manager.list && !u->manager.detail &&
@@ -198,10 +229,9 @@ static void poll_page(void *ctx) {
 	bool refresh = done || (*p->status && strcmp(p->status, u->caption));
 	if ((u->moving || u->ticking) && !done)
 		refresh = false;
-	if (u->ticking && done && !p->text && !strcmp(p->status, u->caption) &&
-	        !memcmp(u->pixels, p->back, p->w * p->h * 2))
-		refresh = false;
-	bool pixels_only = done && u->moving && !p->text && !strcmp(p->status, u->caption);
+	bool pixels_only = done && (u->moving || u->ticking) && !p->text;
+	bool same_title = pixels_only && !strcmp(p->status, u->caption);
+	bool same_frame = pixels_only && u->ticking && !memcmp(u->pixels, p->back, p->w * p->h * 2);
 	if (refresh && !(done && *p->error) && !(u->loading && p->cancel && !p->loaded))
 		snprintf(u->caption, sizeof(u->caption), "%s", p->status);
 	if (done) {
@@ -213,7 +243,7 @@ static void poll_page(void *ctx) {
 			u->reading = p->text != NULL;
 			if (u->reading)
 				chunk(u, 0);
-			else
+			else if (!same_frame)
 				memcpy(u->pixels, p->back, p->w * p->h * 2);
 		}
 		if (p->loaded) {
@@ -237,14 +267,21 @@ static void poll_page(void *ctx) {
 	if (done && *u->pending) {
 		open_page(u, u->pending, PUSH);
 		u->pending[0] = 0;
-	} else if (pixels_only)
-		fw89_el_refresh(u->screen, u->image);
-	else if (refresh)
+	} else if (pixels_only) {
+		if (!same_title)
+			fw89_title(u->screen, u->caption);
+		if (!same_frame)
+			fw89_el_refresh(u->screen, u->image);
+#ifdef AGAVE_LIVE_TEST
+		printf("agave: paint xy=%d,%d\n", p->x, p->y);
+#endif
+	} else if (refresh)
 		fw89_screen_rebuild(u->screen);
 #ifdef AGAVE_TIMING
 	if (done && u->submitted)
-		printf("agave: navigation %u ms focus=%d y=%d\n", (unsigned)(fw89_ms() - u->submitted),
-		        p->focus, p->y);
+		printf("agave: %s %u ms focus=%d y=%d x=%d links=%d fit=%d js=%d\n",
+		        u->timing_render ? "render" : "navigation", (unsigned)(fw89_ms() - u->submitted),
+		        p->focus, p->y, p->x, p->count, p->fit, p->script);
 #endif
 	if (done && !u->busy && p->offer && !u->paused && !u->overlay) {
 		struct fw89_dialog d = {.icon = FW89_ICON_GLOBE,
@@ -599,6 +636,8 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 		if (!u->deferred || k->type == FW89_KEY_PRESS) {
 			u->queued = *k;
 			u->deferred = true;
+			if (u->ticking && !u->fast)
+				u->fast = fw89_timer_start(u->app, 10, true, quick_poll, u);
 		}
 		return true;
 	}
@@ -759,8 +798,8 @@ static int create(fw89_app *app) {
 	}
 	size_t n = p->w * p->h;
 	u->pixels = calloc(n, 2);
-	p->back = calloc(n, 2);
-	if (!u->pixels || !p->back || !fw89_timer_start(app, 100, true, poll_page, u) ||
+	p->back = calloc(n + p->w, 2); // One scratch row for upward scrolls.
+	if (!u->pixels || !p->back || !fw89_timer_start(app, 100, true, regular_poll, u) ||
 	        worker_start(p))
 		goto fail;
 	open_page(u, HOME, REPLACE);
@@ -803,5 +842,5 @@ const struct fw89_app_def agave_app = {.id = "agave",
         .pause = pause_app,
         .resume = resume_app,
         .open = launch};
-FW89_UI_APP("agave", "1.9", agave_app);
+FW89_UI_APP("agave", "1.10", agave_app);
 FW89_TITLE("Agave");

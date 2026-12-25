@@ -28,6 +28,7 @@
 struct fetch {
 	pthread_t thread;
 	pthread_mutex_t lock;
+	pthread_cond_t done;
 	bool cancel, save, page;
 	struct file_request *file;
 	struct fetch_progress p;
@@ -654,13 +655,15 @@ static void *run(void *arg) {
 	}
 	/* An interim response and the final one can share a single read. */
 	for (unsigned interim = 0;; interim++) {
+		size_t scan = 0;
 		for (;;) {
-			const char *sep = find(buf, len, "\r\n\r\n");
+			const char *sep = find(buf + scan, len - scan, "\r\n\r\n");
 			header_len = sep ? (size_t)(sep - buf) + 4 : 0;
-			if (!sep && (sep = find(buf, len, "\n\n")))
+			if (!sep && (sep = find(buf + scan, len - scan, "\n\n")))
 				header_len = (size_t)(sep - buf) + 2;
 			if (header_len || len >= FETCH_HEADERS_MAX || len >= cap)
 				break;
+			scan = len > 3 ? len - 3 : 0; // Keep delimiters split across reads.
 			err = recv_some(f, fd, buf, cap, &len, &last);
 			if (err < 0)
 				goto out;
@@ -730,7 +733,7 @@ static void *run(void *arg) {
 	limit = FETCH_MAX + header_len + 1;
 	if (res->chunked)
 		limit = 2 * FETCH_MAX + header_len + 1;
-	size_t probe_at = 64 * 1024;
+	size_t probe_at = 64 * 1024, chunk_offset = 0;
 	while (!res->no_body) {
 		set_bytes(f, res->len);
 		if (cancelled(f)) {
@@ -741,7 +744,7 @@ static void *run(void *arg) {
 			// A keep-alive server need not close after the terminal chunk.
 			if (res->len && buf[len - 1] == '\n') {
 				bool complete;
-				dechunk(buf + header_len, res->len, &complete);
+				probe_chunks(buf + header_len, res->len, &complete, &chunk_offset);
 				if (complete)
 					break;
 			}
@@ -777,7 +780,7 @@ static void *run(void *arg) {
 		goto out;
 	if (res->chunked) {
 		bool complete = false;
-		dechunk(buf + header_len, res->len, &complete);
+		probe_chunks(buf + header_len, res->len, &complete, &chunk_offset);
 		if (!complete)
 			res->truncated = true;
 		res->len = dechunk(buf + header_len, res->len, NULL);
@@ -843,6 +846,7 @@ out:
 	set_bytes(f, res->len);
 	pthread_mutex_lock(&f->lock);
 	f->p.finished = true;
+	pthread_cond_signal(&f->done);
 	pthread_mutex_unlock(&f->lock);
 	return NULL;
 }
@@ -876,7 +880,7 @@ fetch *fetch_start(const struct url *u, const char *post, const char *cookies, e
 	int bytes = snprintf(f->request, sizeof(f->request),
 	        "%s %s HTTP/1.1\r\n"
 	        "Host: %s%s%s\r\n"
-	        "User-Agent: FW89-Agave/1.9\r\n"
+	        "User-Agent: FW89-Agave/1.10\r\n"
 	        "Accept: text/html, text/plain;q=0.9, */*;q=0.5\r\n"
 	        "Accept-Encoding: %s\r\n"
 	        "%s%s%s%sConnection: close\r\n\r\n%s",
@@ -889,6 +893,7 @@ fetch *fetch_start(const struct url *u, const char *post, const char *cookies, e
 		return NULL;
 	}
 	pthread_mutex_init(&f->lock, NULL);
+	pthread_cond_init(&f->done, NULL);
 	pthread_attr_init(&attr);
 	pthread_attr_setstacksize(&attr, FETCH_STACK_SIZE);
 	if (prio > 0) {
@@ -905,6 +910,7 @@ fetch *fetch_start(const struct url *u, const char *post, const char *cookies, e
 	}
 	pthread_attr_destroy(&attr);
 	if (r != 0) {
+		pthread_cond_destroy(&f->done);
 		pthread_mutex_destroy(&f->lock);
 		free(f);
 		*err = -r;
@@ -919,6 +925,23 @@ void fetch_get(fetch *f, struct fetch_progress *out) {
 	pthread_mutex_unlock(&f->lock);
 }
 
+// The foreground page worker needs both a prompt completion wakeup and
+// periodic opportunities to check Stop and the subresource deadline.
+void fetch_wait(fetch *f, struct fetch_progress *out) {
+	struct timespec ts;
+	clock_gettime(CLOCK_REALTIME, &ts);
+	ts.tv_nsec += 100000000;
+	if (ts.tv_nsec >= 1000000000) {
+		ts.tv_nsec -= 1000000000;
+		ts.tv_sec++;
+	}
+	pthread_mutex_lock(&f->lock);
+	if (!f->p.finished)
+		pthread_cond_timedwait(&f->done, &f->lock, &ts);
+	*out = f->p;
+	pthread_mutex_unlock(&f->lock);
+}
+
 void fetch_cancel(fetch *f) {
 	pthread_mutex_lock(&f->lock);
 	f->cancel = true;
@@ -928,6 +951,7 @@ void fetch_cancel(fetch *f) {
 int fetch_finish(fetch *f, struct fetch_result *res) {
 	pthread_join(f->thread, NULL);
 	*res = f->res;
+	pthread_cond_destroy(&f->done);
 	pthread_mutex_destroy(&f->lock);
 	free(f);
 	return res->err;

@@ -62,6 +62,7 @@ struct page {
 	unsigned ticks;
 	char input[1025], body[FORM_MAX + 1];
 };
+bool focus_visible(struct page *, enum command, int, int, int *, int *);
 bool image_ready(void);
 void verify_file(const char *path);
 int worker_start(struct page *);

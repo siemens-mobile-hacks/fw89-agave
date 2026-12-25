@@ -59,16 +59,16 @@ def menu(i, pattern, shot=None):
 
 sample = b"a\0b" + bytes(range(256))*4
 time.sleep(1)
-step("6", "agave: paint")
+step("6", "agave: navigation")
 if os.getenv("AGAVE_QUEUE"):
     step("kp_enter", "agave: paint .*links=3")
-    step("6", "agave: paint .*links=3")
+    step("6", "agave: navigation .*links=3")
     step("1", "agave: list Download link count=3")
     step("kp_enter", "ui: shown agave/folder-pick", "destination")
     step("down kp_enter", "ui: shown agave/folder-pick", "phone")
     step("f1", "agave: download started total=16064", "active")
     step("f2", "ui: shown agave/page")
-    step("6", "agave: paint .*links=3", "browsing")
+    step("6", "agave: navigation .*links=3", "browsing")
     menu(21, "ui: shown agave/downloads", "manager")
     step("kp_enter", "ui: shown agave/transfer")
     paused = step("f1 kp_enter", r"agave: download Paused offset=([1-9][0-9]*)", "paused")
@@ -88,7 +88,7 @@ if os.getenv("AGAVE_QUEUE"):
     step("f2", "ui: shown agave/page")
     step("1 up kp_enter kp_enter", "ui: shown agave/transfer", "queued")
     step("f2", "ui: shown agave/page")
-    step("6", "agave: paint .*links=3")
+    step("6", "agave: navigation .*links=3")
     step("kp_enter", "agave: plain text", "concurrent")
     menu(21, "ui: shown agave/downloads", "queue")
     deadline = time.monotonic() + 120
@@ -111,7 +111,7 @@ if os.getenv("AGAVE_PROGRESS"):
     for name_on_disk, shot in [("manual.pdf", "cancel"), ("manual.pdf", "progress"),
                                ("stream.bin", "unknown")]:
         if shot != "progress":
-            step("6", "agave: paint .*links=2")
+            step("6", "agave: navigation .*links=2")
         step("1", "agave: list Download link count=2")
         total = 0 if shot == "unknown" else len(data)
         step("kp_enter kp_enter", f"agave: download started total={total}")
@@ -130,11 +130,11 @@ menu(13, saved(PAGES["/gallery"].encode(), "10.0.2.2.html"), "html")
 menu(14, "agave: list Download link count=3", "downloads")
 step("kp_enter kp_enter", saved(sample, "sample.bin"), "file")
 step("f2", "ui: shown agave/page")
-step("6", "agave: paint .*links=3")
+step("6", "agave: navigation .*links=3")
 step("kp_enter", r"ui: shown agave/page\+dialog", "confirm")
 step("f1 kp_enter", saved(sample, "sample-1.bin"), "duplicate")
 step("f2", "ui: shown agave/page")
-step("6", "agave: paint .*links=3")
+step("6", "agave: navigation .*links=3")
 step("1", "agave: list Download link count=3", "selected")
 step("kp_enter kp_enter", "agave: save failed", "failed")
 step("f2", "ui: shown agave/page")

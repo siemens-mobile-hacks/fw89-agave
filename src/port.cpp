@@ -25,8 +25,11 @@ namespace WebCore {
 // has recorded its new handle, even when a request is declined.
 static ResourceHandleManager *manager;
 static unsigned pending;
-extern "C" bool ag_requests_pending() {
-	return pending != 0;
+// A synchronous script request can consume the tokenizer's time slice.
+// In that case its zero-delay continuation needs another system tick.
+extern "C" bool ag_loading(MaCrossView *v) {
+	Document *doc = v->view->mainframe()->document();
+	return pending || (doc && doc->parsing());
 }
 ResourceHandleManager::ResourceHandleManager()
     : m_downloadTimer(this, &ResourceHandleManager::downloadTimerCallback), m_runningJobs(0) {

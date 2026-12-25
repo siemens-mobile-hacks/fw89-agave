@@ -6,13 +6,22 @@
 #include <string.h>
 #include <stdio.h>
 #define LIMIT (6u * 1024 * 1024)
+// Batch small allocations into mixed-size pages. Freed slots return to
+// an exact size class. All backing pages count against the document limit,
+// including alignment and unused capacity. Large blocks remain releasable.
+#define SMALL      256u
+#define PAGE_BYTES 8192u
+struct slot {
+	size_t len, capacity;
+};
 struct block {
 	struct block *prev, *next;
-	size_t len;
-	unsigned pad;
+	struct slot slot;
 };
 static struct block *head;
-static size_t total, peak;
+static void *bins[SMALL / 8];
+static unsigned char *cursor;
+static size_t available, total, peak;
 jmp_buf escape;
 void ag_abort(void) {
 	longjmp(escape, 1);
@@ -20,29 +29,66 @@ void ag_abort(void) {
 void ag_assert(void) {
 	ag_abort();
 }
-void *ag_malloc(size_t len) {
+static struct block *reserve(size_t len) {
 	if (len > LIMIT - total || sizeof(struct block) > LIMIT - total - len)
-		ag_abort();
+		return NULL;
 	struct block *p = malloc(sizeof(*p) + len);
 	if (!p)
-		ag_abort();
-	total += len + sizeof(*p);
-	if (total > peak)
-		peak = total;
-	p->prev = NULL;
+		return NULL;
 	p->next = head;
-	p->len = len;
+	p->prev = NULL;
 	if (head)
 		head->prev = p;
 	head = p;
-	return p + 1;
+	p->slot = (struct slot){len, 0};
+	total += sizeof(*p) + len;
+	if (total > peak)
+		peak = total;
+	return p;
+}
+void *ag_malloc(size_t len) {
+	if (len <= SMALL) {
+		unsigned idx = len ? (len - 1) / 8 : 0;
+		size_t cap = (idx + 1) * 8, span = sizeof(struct slot) + cap;
+		void *ptr = bins[idx];
+		if (ptr) {
+			bins[idx] = *(void **)ptr;
+			((struct slot *)ptr)[-1].len = len;
+			return ptr;
+		}
+		if (available < span) {
+			struct block *page = reserve(PAGE_BYTES);
+			if (page) {
+				cursor = (unsigned char *)(page + 1);
+				available = PAGE_BYTES;
+			}
+		}
+		if (available >= span) {
+			struct slot *s = (struct slot *)cursor;
+			*s = (struct slot){len, cap};
+			cursor += span;
+			available -= span;
+			return s + 1;
+		}
+	}
+	struct block *b = reserve(len);
+	if (!b)
+		ag_abort();
+	return b + 1;
 }
 size_t ag_size(void *ptr) {
-	return ptr ? ((struct block *)ptr)[-1].len : 0;
+	return ptr ? ((struct slot *)ptr)[-1].len : 0;
 }
 void ag_free(void *ptr) {
 	if (!ptr)
 		return;
+	struct slot *s = (struct slot *)ptr - 1;
+	if (s->capacity) {
+		unsigned idx = s->capacity / 8 - 1;
+		*(void **)ptr = bins[idx];
+		bins[idx] = ptr;
+		return;
+	}
 	struct block *p = (struct block *)ptr - 1;
 	if (p->next)
 		p->next->prev = p->prev;
@@ -50,7 +96,7 @@ void ag_free(void *ptr) {
 		p->prev->next = p->next;
 	else
 		head = p->next;
-	total -= sizeof(*p) + p->len;
+	total -= sizeof(*p) + p->slot.len;
 	free(p);
 }
 void *ag_realloc(void *ptr, size_t n) {
@@ -58,12 +104,36 @@ void *ag_realloc(void *ptr, size_t n) {
 		ag_free(ptr);
 		return NULL;
 	}
-	void *q = ag_malloc(n);
-	if (ptr) {
-		size_t old = ag_size(ptr);
-		memcpy(q, ptr, n < old ? n : old);
-		ag_free(ptr);
+	if (!ptr)
+		return ag_malloc(n);
+	struct slot *s = (struct slot *)ptr - 1;
+	if (n == s->len || n <= s->capacity) {
+		s->len = n;
+		return ptr;
 	}
+	if (!s->capacity && n > SMALL) {
+		size_t base = total - s->len;
+		if (n > LIMIT - base)
+			ag_abort();
+		struct block *p = realloc((struct block *)ptr - 1, sizeof(*p) + n);
+		if (!p)
+			ag_abort();
+		if (p->prev)
+			p->prev->next = p;
+		else
+			head = p;
+		if (p->next)
+			p->next->prev = p;
+		p->slot.len = n;
+		total = base + n;
+		if (total > peak)
+			peak = total;
+		return p + 1;
+	}
+	size_t old = s->len;
+	void *q = ag_malloc(n);
+	memcpy(q, ptr, n < old ? n : old);
+	ag_free(ptr);
 	return q;
 }
 void *ag_calloc(size_t n, size_t s) {
@@ -84,8 +154,14 @@ size_t engine_peak(void) {
 	return peak;
 }
 void engine_clear(void) {
-	while (head)
-		ag_free(head + 1);
+	while (head) {
+		struct block *next = head->next;
+		free(head);
+		head = next;
+	}
+	memset(bins, 0, sizeof(bins));
+	cursor = NULL;
+	available = total = 0;
 	if (initial) {
 		memcpy(ag_data, initial, ag_data_end - ag_data);
 		memset(ag_bss, 0, ag_bss_end - ag_bss);

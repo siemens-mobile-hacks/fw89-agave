@@ -5,8 +5,10 @@
 #include <string.h>
 // With complete set, probe the framing without modifying the receive buffer.
 // Otherwise compact the chunks in place, retaining a partial final chunk.
-static size_t dechunk(char *buf, size_t len, bool *complete) {
-	size_t in = 0, out = 0;
+// The cursor points to the last verified chunk boundary. Never carry a
+// pointer into the input buffer across a possible realloc.
+static size_t probe_chunks(char *buf, size_t len, bool *complete, size_t *cursor) {
+	size_t in = cursor ? *cursor : 0, out = 0;
 
 	if (complete)
 		*complete = false;
@@ -57,6 +59,11 @@ static size_t dechunk(char *buf, size_t len, bool *complete) {
 			in++;
 		else
 			break;
+		if (cursor)
+			*cursor = in;
 	}
 	return out;
+}
+static size_t dechunk(char *buf, size_t len, bool *complete) {
+	return probe_chunks(buf, len, complete, NULL);
 }

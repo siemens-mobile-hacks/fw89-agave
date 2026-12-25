@@ -9,6 +9,14 @@
 int main(void) {
 	char wire[] = "5;id=x\r\n0\r\n\r\n\r\n2\r\nok\r\n0\r\n\r\n";
 	bool complete;
+	size_t cursor = 0;
+	for (size_t n = 1; n <= strlen(wire); n++) {
+		bool reference;
+		dechunk(wire, n, &reference);
+		probe_chunks(wire, n, &complete, &cursor);
+		assert(complete == reference && cursor <= n);
+	}
+	assert(cursor > 0);
 	for (size_t n = 0; n < sizeof(wire) - 3; n++) {
 		dechunk(wire, n, &complete);
 		assert(!complete);

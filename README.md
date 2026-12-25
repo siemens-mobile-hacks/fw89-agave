@@ -2,7 +2,7 @@
 
 Agave as an installable FW89 keypad browser. It connects directly over HTTP or HTTPS. Rendering, text extraction, image decoding and optional JavaScript all run on the phone.
 
-**agave.pkg89** installs Agave 1.9 with QuickJS. In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
+**agave.pkg89** installs Agave 1.10 with QuickJS. In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
 
 ## Controls
 
@@ -30,7 +30,7 @@ With Fit width, scripts off and JS requests off, Agave removes inline scripts, t
 
 **Page images and same-origin stylesheets start on.** Options has separate **Hide page images** and **Block stylesheets** switches. Up to six images load one at a time in the background. They may come from other hosts and are fetched without cookies. HTTPS pages cannot load images over HTTP. Agave recognizes ordinary img sources and falls back to data-src or the first srcset or data-srcset candidate. It displays the first frame of supported bitmaps. Images fit the available page height and preserve their proportions. Focusing an image link inverts only a two-pixel border.
 
-Changing layout or JavaScript settings can reuse up to 256 KiB of downloaded images and styles from the current document when site data is off. Reloading, opening a new page or clearing site data drops these copies. The first paint normally dispatches three timer passes, with up to 24 while requests remain queued. Idle timer checks skip reflow when there is no timer due and no image ready.
+Changing layout or JavaScript settings can reuse up to 256 KiB of downloaded images and styles from the current document when site data is off. Reloading, opening a new page or clearing site data drops these copies. The same budget now includes decoded pixels, which Agave discards first when new files need space. Before first paint, Agave dispatches events until parsing finishes, the request queue is empty and no timer is due, with a limit of 24 passes. Idle timer checks skip reflow when there is no timer due and no image ready.
 
 ### Loading and recovery
 
@@ -69,9 +69,27 @@ Use 4 and 6 to focus fields and Center to edit. Password fields use the firmware
 * Cookies are scoped to the exact protocol, host and port, including path and Secure checks. The store supports 16 session and 16 Max-Age cookies. Domain cookies are rejected. Expires-only cookies last for the session. The port does not expose document.cookie.
 * localStorage supports key, length, getItem, setItem, removeItem and clear. There is room for four origins with up to 4 KiB of JSON per origin. Site data is allocated only when used. Changes are saved using the firmware's atomic replacement API.
 
+## Performance in 1.10
+
+The table shows median time in milliseconds from command submission through the FW89 UI update. Both versions ran the same local HTML, links and PNG on each emulator. These measurements exclude network time, key scanning and display scanout. The clock advances in 10 ms steps. The results describe this fixture and these emulators. Physical phone timings may differ.
+
+| Action | Samples per device and version | EL71 1.9 | EL71 1.10 | S75 1.9 | S75 1.10 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Select another visible link with 4 or 6 | 11 | 40 | <10 | 40 | <10 |
+| Scroll down into new content | 8 | 60 | 40 | 60 | 45 |
+| Scroll back up | 8 | 60 | 20 | 60 | 20 |
+| Revisit a screen with 8 or 2 | 6 | 125 | 20 | 75 | 20 |
+| Reflow by toggling JavaScript with 9 | 4 | 610 | 450 | 520 | 375 |
+
+When the worker is idle, Fit width can update the title and affected highlight rows directly. For vertical scrolling it caches up to 288 recently visited rows. Layout changes invalidate the saved rows. Reversing direction can reuse pixels even when only part of the strip is cached. A full hit skips WebCore painting but updates the scrollbar. The timed runs agreed on every focus index and scroll offset.
+
+The renderer now groups small allocations into 8 KiB blocks within its 6 MiB budget. It allocates image frames at the decoded size. The tracked peak during a repeat reflow with JavaScript enabled fell from 843,095 to 699,662 bytes on EL71 and from 754,843 to 695,286 on S75. These figures exclude the asset cache and the separate scrolling buffer. That buffer uses a ring of one viewport plus 288 rows, allocated on first eligible scroll. It costs 256,320 bytes on EL71 and 109,824 on S75. If allocation fails, scrolling repaints newly exposed rows without the cache. The backing surface also reserves one scratch row (480 or 264 bytes) to keep antialiased text at the strip boundary from being drawn twice.
+
+For network loads the page worker wakes on request completion. The HTTP parser resumes header and chunk scans at the last checked boundary.
+
 ## Live site tests
 
-The 1.9 archive includes page images and reflow tests in inline/, loading and error captures in loading/, the 1.8 scrolling tests and screenshots in scroll/, the 1.7 background download screenshots and test logs in downloads/, the 1.6 progress captures in progress/, the 1.5 controls verification in controls/, plus the feature gallery in features/index.html and the 1.4 test results in features/RESULTS.md. See [50-site survey](POPULAR.md) for 1.3 measurements and [earlier live tests](LIVE.md) for the 1.2 results. Open popular/index.html in the bundle to compare native screenshots. For extended GPRS use, build FW89 with commit `c03cbe4ab` on `fw89-agave-sdk`. This fixes a receive buffer leak in the firmware. Installing the app alone leaves the original modem code in place. The SDK ABI is unchanged.
+The 1.10 archive includes timing logs, reference repaints and screenshots in performance/, the 1.9 page images and reflow tests in inline/, loading and error captures in loading/, the 1.8 scrolling tests and screenshots in scroll/, the 1.7 background download screenshots and test logs in downloads/, the 1.6 progress captures in progress/, the 1.5 controls verification in controls/, plus the feature gallery in features/index.html and the 1.4 test results in features/RESULTS.md. See [50-site survey](POPULAR.md) for 1.3 measurements and [earlier live tests](LIVE.md) for the 1.2 results. Open popular/index.html in the bundle to compare native screenshots. For extended GPRS use, build FW89 with commit `c03cbe4ab` on `fw89-agave-sdk`. This fixes a receive buffer leak in the firmware. Installing the app alone leaves the original modem code in place. The SDK ABI is unchanged.
 
 ## Build
 
@@ -121,6 +139,10 @@ For image and stylesheet tests start `AGAVE_INLINE=1 python3 test/sites.py`. Boo
 
 For loading tests start `AGAVE_LOADING=1 python3 test/sites.py` and run `python3 test/loading.py el71 load` or substitute `s75` after booting the fixture below. The local server delays headers, sends fixed and chunked pages, then closes a connection without a reply. Check the screenshots for the persistent error, Retry, Back, and the two download sizes.
 
+For the 1.10 benchmark, start `AGAVE_PERF=1 python3 test/sites.py`, boot the fixture below and run `python3 test/perf.py el71 final` or substitute `s75`. The before20 and final22 logs in performance/ cover the sequence through return2. Exclude the initial home link from the timings. The extended test continues through wrap8 to exercise cache wraparound and partial hits.
+
+Build `build/reference.pkg89` for the same fixture with full repaints on scroll. Run the benchmark again using a distinct name for the reference. Save stdout from each run as `tmp/<name>-<board>`. To check the bundled logs and page screenshots with Python and Pillow, run `python3 fw89-agave/test/compare_perf.py performance before20 final22 ref22` from the extracted bundle. The comparison excludes the system clock, title and soft keys.
+
 For the scrolling suite start `AGAVE_SCROLL=1 python3 test/sites.py`, use the fixture package and boot commands below and run `python3 test/scroll.py el71 final` or substitute `s75`. The test page requests 96 px text and includes closely spaced links followed by a long gap. The test checks selection, scrolling in both directions and a linked picture with images on and off.
 
 The timed fixture measures from queuing a navigation command through updating the FW89 UI. The interval excludes physical key scanning and final display scanout. The before and final logs in scroll/ record eight Down presses and eight Up presses starting on the third link. Use the first 16 Up/Down entries for the comparison. The remaining entries test selection and image links. For the real-page regression, the emulators replayed a captured copy of [perk11.info](https://perk11.info/) with external resources off. Pressing 6 three times should select the Aquaris screenshot description below the project text. The 1.9 tests also replayed the page with its two JPEGs, selected the third link, and checked that the selection outline left the image interior unchanged.
@@ -159,11 +181,11 @@ Measured on the EL71 and S75 emulators with the default installed apps. Sizes in
 
 | Measurement | Agave |
 | --- | ---: |
-| pkg89 download | 1,678,998 |
-| Installed code reported by FW89 | 2,592,012 |
-| ELF .data + .bss | 36,264 |
+| pkg89 download | 1,680,358 |
+| Installed code reported by FW89 | 2,594,620 |
+| ELF .data + .bss | 36,568 |
 
-The ARM build reserves 25,952 bytes in the app UI allocation for the six-entry download manager. An active download adds a 32 KiB thread stack, a 10,432-byte request object and an initial 12 KiB receive buffer, plus socket, filesystem and TLS costs. Peak RAM use varies with the page and the server response. A simultaneous page request has its own allocations. Gzip responses need extra decoding memory.
+The ARM build reserves 25,952 bytes in the app UI allocation for the six-entry download manager. An active download adds a 32 KiB thread stack, a 10,456-byte request object and an initial 12 KiB receive buffer, plus socket, filesystem and TLS costs. Peak RAM use varies with the page and the server response. A simultaneous page request has its own allocations. Gzip responses need extra decoding memory.
 
 In the 1.1 fixture tests, the wide page without subresources peaked at 644,714 bytes of tracked renderer allocations on EL71 with scripts disabled and 719,280 with scripts enabled. S75 measured 643,135 and 717,701. At first paint with scripts, CSS and PNG the figures were 875,942 and 874,363 bytes respectively. These peaks include the renderer's allocation headers. Additional costs include two RGB565 surfaces (236,160 bytes on EL71 and 67,584 on S75), a 128 KiB worker stack, a 32 KiB fetch stack during requests, HTML, link copies, network/TLS buffers, SDK decoder memory, allocator overhead, the UI and about 42 KiB when the optional site store is allocated.
 

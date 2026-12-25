@@ -91,3 +91,13 @@ hook("html/HTMLImageElement.cpp", "HTMLElement::insertedIntoDocument();",
         if (!url.isEmpty() && !url.startsWith("data:")) {
             setAttribute(srcAttr, url);
         }''')
+
+hook("../webview/ScrollViewMC.cpp",
+     "context->clip(enclosingIntRect(visibleContentRect()));",
+     'extern "C" bool ag_rows_restored(void);',
+     '    if (!ag_rows_restored())')
+
+hook("../webview/ScrollViewMC.cpp",
+     "static_cast<const FrameView*>(this)->frame()->paint(context, documentDirtyRect);",
+     'extern "C" void ag_restore_edge(void);',
+     '    if (!parent()) ag_restore_edge();')

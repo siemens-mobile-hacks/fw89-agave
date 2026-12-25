@@ -9,7 +9,7 @@ OBJ = $(addprefix $(B)/,app.o meter.o downloads.o page.o library.o arena.o compa
 FLAGS = -I$(B)/ON -I$(B)/src/include -I$(Z) -DZ_SOLO -MMD -MP -Wall
 $(OUT): $(B)/agave.elf tools/compact.py
 	python3 tools/compact.py $< $(B)/small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.9 --title Agave $(B)/small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.10 --title Agave $(B)/small.elf
 $(B)/agave.elf: $(OBJ) $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $@ $^
 $(B)/%.o: src/%.c $(B)/renderer.o
@@ -33,19 +33,22 @@ $(B)/compiled: $(B)/prepared tools/compile.sh
 	touch $@
 -include $(OBJ:.o=.d)
 
-$(B)/fixture.o: src/page.c $(B)/renderer.o
+$(B)/reference.o: FLAGS += -DAGAVE_FULL_PAINT
+$(B)/reference.o $(B)/fixture.o: src/page.c $(B)/renderer.o
 	$(PKG) cc --sdk $(SDK) $(FLAGS) -DAGAVE_VERIFY_SAVES -DFIRST_LINK='"http://10.0.2.2:8891/"' -c $< -o $@
 $(B)/timed.o: src/app.c $(B)/renderer.o
 	$(PKG) cc --sdk $(SDK) $(FLAGS) -DAGAVE_TIMING -c $< -o $@
 -include $(B)/timed.d
-$(B)/fixture.pkg89: $(filter-out $(B)/app.o $(B)/page.o,$(OBJ)) $(B)/timed.o $(B)/fixture.o $(B)/renderer.o
-	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/fixture.elf $^
-	python3 tools/compact.py $(B)/fixture.elf $(B)/test.elf
-	$(PKG) pkg -o $@ --name agave --version 1.9 --title Agave $(B)/test.elf
--include $(B)/fixture.d
+$(B)/fixture.pkg89 $(B)/reference.pkg89: $(B)/%.pkg89: $(filter-out $(B)/app.o $(B)/page.o,$(OBJ)) $(B)/timed.o $(B)/%.o $(B)/renderer.o
+	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/$*.elf $^
+	python3 tools/compact.py $(B)/$*.elf $(B)/$*-small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.10 --title Agave $(B)/$*-small.elf
+-include $(B)/fixture.d $(B)/reference.d
 
 .PHONY: check
 check: $(OUT)
+	$(CC) -std=gnu17 -Wall -O2 -Isrc -idirafter $(SDK)/include src/arena.c test/arena.c -o $(B)/arena-test
+	$(B)/arena-test
 	python3 test/elf.py $(FW89) $(B)
 	$(CC) -std=gnu17 -Wall -Wextra -Isrc src/url.c src/html.c test/reader.c -o $(B)/reader-test
 	$(B)/reader-test
@@ -61,7 +64,7 @@ $(B)/live.o: src/app.c test/live.h $(B)/renderer.o
 $(B)/live.pkg89: $(filter-out $(B)/app.o,$(OBJ)) $(B)/live.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/live.elf $^
 	python3 tools/compact.py $(B)/live.elf $(B)/live-small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.9 --title Agave $(B)/live-small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.10 --title Agave $(B)/live-small.elf
 -include $(B)/live.d
 
 $(B)/popular.h: test/popular.txt
@@ -71,16 +74,16 @@ $(B)/popular.o: src/app.c $(B)/popular.h $(B)/renderer.o
 $(B)/popular.pkg89: $(filter-out $(B)/app.o,$(OBJ)) $(B)/popular.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/popular.elf $^
 	python3 tools/compact.py $(B)/popular.elf $(B)/popular-small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.9 --title Agave $(B)/popular-small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.10 --title Agave $(B)/popular-small.elf
 -include $(B)/popular.d
 
 # Saved-response tests use the normal decoder, with the page's network calls replaced.
 $(B)/offline-page.o: src/page.c $(B)/renderer.o
-	$(PKG) cc --sdk $(SDK) $(FLAGS) -Ddownload=replay_download -c $< -o $@
+	$(PKG) cc --sdk $(SDK) $(FLAGS) -DAGAVE_OFFLINE -Ddownload=replay_download -c $< -o $@
 $(B)/offline.o: test/offline.c $(B)/popular.h $(B)/renderer.o
 	$(PKG) cc --sdk $(SDK) $(FLAGS) -Isrc -I$(B) -Ddownload=replay_download -c $< -o $@
 $(B)/offline.pkg89: $(filter-out $(B)/app.o $(B)/page.o,$(OBJ)) $(B)/popular.o $(B)/offline-page.o $(B)/offline.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/offline.elf $^
 	python3 tools/compact.py $(B)/offline.elf $(B)/offline-small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.9 --title Agave $(B)/offline-small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.10 --title Agave $(B)/offline-small.elf
 -include $(B)/offline-page.d $(B)/offline.d

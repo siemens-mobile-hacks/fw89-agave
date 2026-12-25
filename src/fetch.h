@@ -84,6 +84,7 @@ typedef struct fetch fetch;
 fetch *fetch_start(const struct url *u, const char *post, const char *cookies, enum fetch_mode mode,
         struct file_request *file, int prio, int *err);
 void fetch_get(fetch *f, struct fetch_progress *out);
+void fetch_wait(fetch *f, struct fetch_progress *out);
 /* Asks the thread to stop at its next socket call. */
 void fetch_cancel(fetch *f);
 /* Waits for the thread to end and frees f. Returns res->err (0 on success, -ECANCELED, or the

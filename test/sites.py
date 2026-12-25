@@ -23,6 +23,11 @@ def swatch():
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PAGES = {
+    "/perf": ('<style>body{background:#122337;color:white}a{color:#64ccff}</style>'
+              '<h2>News</h2><a href="/a">First</a><br><a href="/b">Second</a><br>'
+              '<a href="/c">Third</a><br><img src="/mark.png">'
+              + ''.join(f'<div><b>Report {i}</b> from the region, with details.</div>' for i in range(25))
+              + '<a href="/end">Last</a>'),
     "/inline": """<link rel="stylesheet" href="/colors.css">
         <div id="badge">Default CSS</div>
         <img data-src="http://10.0.2.2:8893/mark.png"><br>
@@ -94,6 +99,8 @@ class Site(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_GET(self):
+        if self.path == "/" and os.getenv("AGAVE_PERF"):
+            self.path = "/perf"
         if self.path == "/" and os.getenv("AGAVE_INLINE"):
             self.path = "/inline"
         if os.getenv("AGAVE_LOADING"):

@@ -129,7 +129,7 @@ int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t res
 				fetch_finish(f, r);
 				return -ECANCELED;
 			}
-			fetch_get(f, &state);
+			fetch_wait(f, &state);
 			static const char *const steps[] = {"Looking up host", "Connecting", "TLS handshake",
 			        "Sending request", "Waiting for reply"};
 			char label[48];
@@ -148,8 +148,6 @@ int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t res
 				                : "",
 				        step);
 			progress(p, label, state.bytes, state.total);
-			if (!state.finished)
-				usleep(50000);
 		} while (!state.finished);
 		err = fetch_finish(f, r);
 		if (err)

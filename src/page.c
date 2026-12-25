@@ -16,7 +16,7 @@
 extern void ag_style(MaCrossView *, const char *);
 extern int ag_links(MaCrossView *, int);
 extern bool ag_timer_due(void);
-extern bool ag_requests_pending(void);
+extern bool ag_loading(MaCrossView *);
 
 extern void ag_image_links(MaCrossView *);
 extern void ag_limit(void);
@@ -188,34 +188,12 @@ static bool image_progress(void *context, unsigned permille) {
 	progress(active, "Decoding image", permille, 1000);
 	return !active->stop && !active->cancel;
 }
-size_t page_image_pixels(void) {
-	return active->w * active->h;
-}
-bool page_image(const char *bytes, size_t n, unsigned char *dst, int *w, int *h) {
-	if (!active->inline_images)
-		return false;
-	struct fw89_picture *image = NULL;
-	struct fw89_picture_opts opts = {.max_w = active->w < 240 ? active->w - 8 : 232,
-	        .max_h = active->h,
-	        .bg = 0xffffff,
-	        .progress = image_progress};
-	if (fw89_picture_open_mem(bytes, n, &opts, &image))
-		return false;
-	bool valid = image->w && image->h && image->w <= (unsigned)active->w &&
-	             image->h <= (unsigned)active->h;
-	if (valid) {
-		*w = image->w;
-		*h = image->h;
-		memcpy(dst, image->px, *w * *h * 2);
-		printf("agave: image %dx%d\n", *w, *h);
-	}
-	fw89_picture_close(image);
-	return valid;
-}
 // Retain small, anonymous assets only for reflowing the current document.
 // Reload, navigation, site-data changes and shutdown discard them.
 struct asset {
 	char *address, *bytes;
+	uint16_t *pixels;
+	unsigned w, h;
 	char mime[48];
 	size_t len;
 };
@@ -227,6 +205,8 @@ static void forget_assets(void) {
 		struct asset *a = &assets[--asset_count];
 		free(a->address);
 		free(a->bytes);
+		free(a->pixels);
+		a->pixels = NULL;
 	}
 	asset_bytes = 0;
 }
@@ -240,7 +220,18 @@ static struct asset *lookup(const char *address, bool image) {
 }
 
 static void retain(const char *address, const struct fetch_result *r) {
-	if (asset_count == 12 || r->len > 256 * 1024 - asset_bytes || !r->len || active->site_data)
+	if (asset_count == 12 || !r->len || active->site_data)
+		return;
+	// Prefer keeping source bytes over re-fetching them on slow connections.
+	for (unsigned i = 0; i < asset_count && r->len > 256 * 1024 - asset_bytes; i++) {
+		struct asset *old = &assets[i];
+		if (old->pixels) {
+			asset_bytes -= old->w * old->h * 2;
+			free(old->pixels);
+			old->pixels = NULL;
+		}
+	}
+	if (r->len > 256 * 1024 - asset_bytes)
 		return;
 	struct asset *a = &assets[asset_count];
 	a->address = strdup(address);
@@ -256,6 +247,57 @@ static void retain(const char *address, const struct fetch_result *r) {
 	a->len = r->len;
 	asset_bytes += r->len;
 	asset_count++;
+}
+
+// A page-limit longjmp during frame allocation also reaches clear_view,
+// which releases the firmware handle before discarding the renderer.
+static struct fw89_picture *decoded;
+void page_image_close(void) {
+	if (decoded) {
+		fw89_picture_close(decoded);
+		decoded = NULL;
+	}
+}
+const void *page_image(const char *bytes, size_t n, int *w, int *h) {
+	if (!active->inline_images)
+		return NULL;
+	struct asset *match = NULL;
+	for (unsigned i = 0; i < asset_count; i++) {
+		if (assets[i].len == n && !memcmp(assets[i].bytes, bytes, n)) {
+			match = &assets[i];
+			break;
+		}
+	}
+	const void *src;
+	if (match && match->pixels) {
+		*w = match->w;
+		*h = match->h;
+		src = match->pixels;
+	} else {
+		struct fw89_picture_opts opts = {.max_w = active->w < 240 ? active->w - 8 : 232,
+		        .max_h = active->h,
+		        .bg = 0xffffff,
+		        .progress = image_progress};
+		if (fw89_picture_open_mem(bytes, n, &opts, &decoded))
+			return NULL;
+		if (!decoded->w || !decoded->h || decoded->w > (unsigned)active->w ||
+		        decoded->h > (unsigned)active->h) {
+			page_image_close();
+			return NULL;
+		}
+		*w = decoded->w;
+		*h = decoded->h;
+		src = decoded->px;
+		size_t size = decoded->w * decoded->h * 2;
+		if (match && size <= 256 * 1024 - asset_bytes && (match->pixels = malloc(size))) {
+			memcpy(match->pixels, src, size);
+			match->w = *w;
+			match->h = *h;
+			asset_bytes += size;
+		}
+	}
+	printf("agave: image %dx%d%s\n", *w, *h, decoded ? "" : " cached");
+	return src;
 }
 
 // WebCore owns the handle and its client until delivery or engine_clear().
@@ -323,6 +365,9 @@ static void finish_picture(void) {
 }
 
 int page_queue_image(void *h, const char *address) {
+#ifdef AGAVE_OFFLINE
+	return -1;
+#endif
 	struct url url;
 	if (!active->inline_images || num_pics == 6 || !strcmp(active->address, HOME) ||
 	        url_join(&url, &active->origin, address) || (active->origin.https && !url.https))
@@ -410,7 +455,10 @@ int page_fetch(const char *url, const char **bytes, int *http) {
 		return -1;
 	return resource(url, bytes, NULL, http, false);
 }
+static void reset_history(void);
 static void clear_view(struct page *p) {
+	reset_history();
+	page_image_close();
 	discard_pictures();
 	engine_clear();
 	view = NULL;
@@ -654,18 +702,95 @@ float ag_font_limit(void) {
 	return active->w < 180 ? 13.f : 16.f;
 }
 
-// WebCore calls this for the outer frame only. Move clean pixels and let
-// ScrollView clip document painting to the newly visible rows.
+// Only the outer, non-fixed Fit view uses this cache. Store the departing
+// strip before WebCore paints. The ring spans a viewport plus eight steps,
+// so outgoing and incoming strips never alias, even during page jumps.
+#define HISTORY_ROWS (8 * 36)
+static struct {
+	uint16_t *rows;
+	int above, below, edge;
+	bool restored;
+} history;
+static void reset_history(void) {
+	free(history.rows);
+	memset(&history, 0, sizeof(history));
+}
+static void transfer_rows(int y, int count, uint16_t *screen, bool save) {
+	int capacity = active->h + HISTORY_ROWS;
+	int row = y % capacity;
+	while (count) {
+		int n = count < capacity - row ? count : capacity - row;
+		uint16_t *cache = history.rows + row * active->w;
+		size_t bytes = n * active->w * sizeof(*screen);
+		if (save)
+			memcpy(cache, screen, bytes);
+		else
+			memcpy(screen, cache, bytes);
+		count -= n;
+		screen += n * active->w;
+		row = 0;
+	}
+}
+// Picasso clips glyphs through the inclusive bottom edge. Protect the first
+// retained row against a second blend when repainting an exposed top strip.
+static int repaint_strip(int rows) {
+	if (rows < 0) {
+		history.edge = -rows;
+		memcpy(active->back + active->h * active->w, active->back - rows * active->w,
+		        active->w * sizeof(*active->back));
+	}
+	return rows;
+}
+void ag_restore_edge(void) {
+	if (history.edge) {
+		memcpy(active->back + history.edge * active->w, active->back + active->h * active->w,
+		        active->w * sizeof(*active->back));
+		history.edge = 0;
+	}
+}
 static int scroll_rows;
 int ag_scroll_rows(int w, int h) {
 	int dy = scroll_rows;
 	scroll_rows = 0;
-	if (!dy || w != active->w || h != active->h || abs(dy) >= h)
+	if (!dy)
 		return 0;
+	int n = abs(dy);
+	if (w != active->w || h != active->h || n > HISTORY_ROWS || n >= h) {
+		history.above = history.below = 0;
+		return 0;
+	}
+	if (!history.rows)
+		history.rows = malloc((h + HISTORY_ROWS) * w * sizeof(uint16_t));
 	uint16_t *pixels = active->back;
-	memmove(pixels + (dy < 0 ? -dy * w : 0), pixels + (dy > 0 ? dy * w : 0),
-	        (h - abs(dy)) * w * sizeof(*pixels));
-	return dy;
+	int y = active->y;
+	bool down = dy > 0;
+	if (history.rows) {
+		int start = down ? 0 : h - n;
+		transfer_rows(y - dy + start, n, pixels + start * w, true);
+	}
+	memmove(pixels + (down ? 0 : n * w), pixels + (down ? n * w : 0),
+	        (h - n) * w * sizeof(*pixels));
+	if (!history.rows)
+		return repaint_strip(dy);
+
+	int *leaving = down ? &history.above : &history.below;
+	int *entering = down ? &history.below : &history.above;
+	*leaving = bound(*leaving + n, HISTORY_ROWS);
+	int cached = bound(*entering, n);
+	*entering -= cached;
+	if (cached) {
+		int start = down ? h - n : n - cached;
+		transfer_rows(y + start, cached, pixels + start * w, false);
+	}
+	history.restored = cached == n;
+	return down ? n - cached : repaint_strip(cached - n);
+}
+// Consumed by the same ScrollView paint, before painting child frames.
+// The scrollbar still repaints even on a complete cache hit.
+bool ag_rows_restored(void) {
+	bool hit = history.restored;
+	history.restored = false;
+	return hit;
 }
 static void invert(struct page *p, int x, int y, int w, int h) {
 	x -= p->x;
@@ -711,8 +836,8 @@ static bool earlier(struct link *a, struct link *b) {
 		return a->x < b->x;
 	return a < b;
 }
-static void vertical(struct page *p) {
-	bool down = p->dy > 0;
+static void vertical(struct page *p, int dy) {
+	bool down = dy > 0;
 	struct link *current = p->focus >= 0 ? &p->links[p->focus] : NULL, *best = NULL;
 	for (int i = 0; i < p->count; i++) {
 		struct link *l = &p->links[i];
@@ -720,7 +845,7 @@ static void vertical(struct page *p) {
 			continue;
 		if (current && earlier(current, l) != down)
 			continue;
-		if (l->y + l->h <= p->y + (down ? 0 : p->dy) || l->y >= p->y + p->h + (down ? p->dy : 0))
+		if (l->y + l->h <= p->y + (down ? 0 : dy) || l->y >= p->y + p->h + (down ? dy : 0))
 			continue;
 		if (!best || earlier(l, best) == down)
 			best = l;
@@ -733,12 +858,67 @@ static void vertical(struct page *p) {
 		else if (bottom > p->y + p->h)
 			p->y = bottom - p->h;
 	} else
-		p->y += p->dy;
+		p->y += dy;
 }
+static void move_selection(struct page *p, enum command cmd, int dx, int dy) {
+	if (cmd == STEP)
+		vertical(p, dy);
+	else if (cmd == FOCUS && p->count) {
+		p->focus =
+		        p->focus < 0 ? (dx < 0 ? p->count - 1 : 0) : (p->focus + p->count + dx) % p->count;
+		struct link *l = &p->links[p->focus];
+		p->x = l->x - 8;
+		int bottom = link_bottom(p, l);
+		if (l->y < p->y || bottom > p->y + p->h) {
+			p->y = l->y - p->h / 3;
+			if (bottom > p->y + p->h)
+				p->y = bottom - l->y > p->h ? l->y : bottom - p->h;
+		}
+	} else if (cmd == MOVE) {
+		p->focus = -1;
+		p->x += dx;
+		p->y += dy;
+	}
+}
+
+// The worker is idle at submission. A visible selection needs only the
+// old and new highlight rows, without entering WebCore or changing layout.
+bool focus_visible(struct page *p, enum command cmd, int dx, int dy, int *top, int *bottom) {
+	if (!p->fit || !p->count || (cmd != FOCUS && cmd != STEP))
+		return false;
+	int old = p->focus, y = p->y;
+	move_selection(p, cmd, dx, dy);
+	int next = p->focus;
+	p->focus = old;
+	p->x = 0;
+	if (p->y != y || next < 0) {
+		p->y = y;
+		return false;
+	}
+	*top = p->h;
+	*bottom = 0;
+	for (int i = 0; i < 2; i++) {
+		if (i)
+			p->focus = next;
+		if (p->focus < 0)
+			continue;
+		struct link *l = &p->links[p->focus];
+		int start = bound(l->y - y, p->h), end = bound(link_bottom(p, l) - y, p->h);
+		if (start < *top)
+			*top = start;
+		if (end > *bottom)
+			*bottom = end;
+		highlight(p);
+	}
+	return true;
+}
+
 static void paint(struct page *p) {
 	scroll_rows = 0;
 	int old_x = p->x, old_y = p->y;
 	bool navigation = p->cmd == MOVE || p->cmd == STEP || p->cmd == FOCUS;
+	if (!navigation)
+		history.above = history.below = 0;
 	MC_RECT r = {0, 0, p->w, p->h};
 	MC_SIZE size = {0};
 	macross_view_get_contents_size(view, &size);
@@ -749,33 +929,20 @@ static void paint(struct page *p) {
 	// Undo the old XOR before moving the backing pixels.
 	if (navigation)
 		highlight(p);
-	if (p->cmd == STEP)
-		vertical(p);
-	else if (p->cmd == FOCUS && p->count) {
-		p->focus = p->focus < 0 ? (p->dx < 0 ? p->count - 1 : 0)
-		                        : (p->focus + p->count + p->dx) % p->count;
-		struct link *l = &p->links[p->focus];
-		p->x = l->x - 8;
-		int bottom = link_bottom(p, l);
-		if (l->y < p->y || bottom > p->y + p->h) {
-			p->y = l->y - p->h / 3;
-			if (bottom > p->y + p->h)
-				p->y = bottom - l->y > p->h ? l->y : bottom - p->h;
-		}
-	} else if (p->cmd == MOVE) {
-		p->focus = -1;
-		p->x += p->dx;
-		p->y += p->dy;
-	}
+	move_selection(p, p->cmd, p->dx, p->dy);
 	p->x = p->fit ? 0 : bound(p->x, size.w - p->w + 8);
 	p->y = bound(p->y, size.h - p->h + 8);
 	if (!navigation || old_x != p->x || old_y != p->y) {
 		macross_view_set_position(view, p->x, p->y);
 		macross_view_get_position(view, &p->x, &p->y);
+#ifndef AGAVE_FULL_PAINT
 		if (navigation && p->fit && p->x == old_x)
 			scroll_rows = p->y - old_y;
+#endif
 		if (!navigation || old_x != p->x || old_y != p->y)
 			macross_view_update(view, &r);
+		if (scroll_rows)
+			history.above = history.below = 0;
 		scroll_rows = 0;
 	}
 	if (p->cmd == STEP && p->focus >= 0) {
@@ -798,7 +965,7 @@ static void paint(struct page *p) {
 		}
 	}
 	highlight(p);
-	if (p->cmd != TICK)
+	if (p->cmd != TICK && !navigation)
 		printf("agave: paint %dx%d viewport=%dx%d xy=%d,%d links=%d fit=%d js=%d peak=%u\n", size.w,
 		        size.h, p->w, p->h, p->x, p->y, p->count, p->fit, p->script,
 		        (unsigned)engine_peak());
@@ -959,9 +1126,11 @@ static void handle(struct page *p) {
 		for (int i = 0; i < 24; i++) {
 			if (p->cancel || p->stop)
 				ag_abort();
-			usleep(10000);
+			// Zero-delay events become due on the next system tick.
+			if (!ag_timer_due())
+				usleep(10000);
 			macross_event_dispatch();
-			if (i >= 2 && !ag_requests_pending())
+			if (!ag_loading(view) && !ag_timer_due())
 				break;
 		}
 		if (p->fit && strcmp(p->address, HOME)) {
