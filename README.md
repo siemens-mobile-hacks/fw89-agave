@@ -2,7 +2,7 @@
 
 Agave as an installable FW89 keypad browser. It connects directly over HTTP or HTTPS. Rendering, text extraction, image decoding and optional JavaScript all run on the phone.
 
-**agave.pkg89** installs Agave 1.7 with QuickJS. In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
+**agave.pkg89** installs Agave 1.8 with QuickJS. In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
 
 ## Controls
 
@@ -10,7 +10,7 @@ Agave as an installable FW89 keypad browser. It connects directly over HTTP or H
 | --- | --- |
 | 0 | Edit the address. A bare host uses HTTPS. |
 | 1 | Open Download link with the focused link highlighted. |
-| Up / Down | Scroll vertically. |
+| Up / Down | Select nearby links and form controls in visual order. Scroll by 36 pixels through gaps. |
 | Left / Right | Select links in Fit width, pan in Original layout. |
 | 2 / 8 | Previous / next screen, or previous / next text chunk in the reader. |
 | 3 | Submit the form containing the focused field. |
@@ -22,7 +22,7 @@ Agave as an installable FW89 keypad browser. It connects directly over HTTP or H
 | Left softkey | Options, including Load resources, Reload, Home and Close. |
 | Right softkey | Stop, Back or Exit. Back fetches the previous address again. |
 
-Fit width is on by default. Choose **Options → Original layout** or **Options → Fit width** to switch. If the main landmark starts a screen or more below the top, Agave scrolls to it and lists its links first. Scroll up to reach the header. It stacks table cells, wraps long strings, removes fixed widths and disables sideways navigation. If the result still exceeds the panel width, Agave uses the native text reader. Original layout restores the site's dimensions. Changing rendering options rebuilds the current document from its downloaded bytes and can rerun enabled scripts and resource requests.
+Fit width is on by default. Choose **Options → Original layout** or **Options → Fit width** to switch. If the main landmark starts a screen or more below the top, Agave scrolls to it and lists its links first. Scroll up to reach the header. It stacks table cells, wraps long strings, removes fixed widths and disables sideways navigation. If the result still exceeds the panel width, Agave uses the native text reader. Original layout restores the site's dimensions. Both modes cap CSS font sizes before layout at 20 px on EL71 and 16 px on S75. In Fit width, an image-only link with an unavailable bitmap shows its alt text or [Image]. The highlight follows each wrapped line. Changing rendering options rebuilds the current document from its downloaded bytes and can rerun enabled scripts and resource requests.
 
 With Fit width, scripts off and resources off, Agave removes inline scripts, templates, SVG and large inline stylesheets from the rendering copy of pages of at least 8 KiB. A blank initial viewport triggers text mode. Automatic text starts at the main landmark where available. Press 7 to see the full retained text and again to restore the automatic choice. A title alone may be all the site supplies.
 
@@ -61,7 +61,7 @@ Use 4 and 6 to focus fields and Center to edit. Password fields use the firmware
 
 ## Live site tests
 
-The 1.7 release archive includes background download screenshots and test logs in downloads/, the 1.6 progress captures in progress/, the 1.5 controls verification in controls/, plus the feature gallery in features/index.html and the 1.4 test results in features/RESULTS.md. See [50-site survey](POPULAR.md) for 1.3 measurements and [earlier live tests](LIVE.md) for the 1.2 results. Open popular/index.html in the bundle to compare native screenshots. For extended GPRS use, build FW89 with commit `c03cbe4ab` on `fw89-agave-sdk`. This fixes a receive buffer leak in the firmware. Installing the app alone leaves the original modem code in place. The SDK ABI is unchanged.
+The 1.8 release archive includes scrolling tests and screenshots in scroll/, the 1.7 background download screenshots and test logs in downloads/, the 1.6 progress captures in progress/, the 1.5 controls verification in controls/, plus the feature gallery in features/index.html and the 1.4 test results in features/RESULTS.md. See [50-site survey](POPULAR.md) for 1.3 measurements and [earlier live tests](LIVE.md) for the 1.2 results. Open popular/index.html in the bundle to compare native screenshots. For extended GPRS use, build FW89 with commit `c03cbe4ab` on `fw89-agave-sdk`. This fixes a receive buffer leak in the firmware. Installing the app alone leaves the original modem code in place. The SDK ABI is unchanged.
 
 ## Build
 
@@ -107,6 +107,10 @@ PACKAGE="$PWD/build/live.pkg89" bash test/boot.sh el71
 python3 test/live.py el71 tmp/live 123456789
 ```
 
+For the scrolling suite start `AGAVE_SCROLL=1 python3 test/sites.py`, use the fixture package and boot commands below and run `python3 test/scroll.py el71 final` or substitute `s75`. The test page requests 96 px text and includes closely spaced links followed by a long gap. The test checks selection, scrolling in both directions and a linked picture with resources off and on.
+
+The timed fixture measures from queuing a navigation command through updating the FW89 UI. The interval excludes physical key scanning and final display scanout. The before and final logs in scroll/ record eight Down presses and eight Up presses starting on the third link. Use the first 16 Up/Down entries for the comparison. The remaining entries test selection and image links. For the real-page regression, the emulators replayed a captured copy of [perk11.info](https://perk11.info/) with external resources off. Pressing 6 three times should select the Aquaris screenshot description below the project text.
+
 For the queue suite start `AGAVE_QUEUE=1 python3 test/sites.py` and use the fixture and boot commands below with fresh emulator storage. Run `AGAVE_QUEUE=1 python3 test/files.py el71` or substitute `s75`. The suite selects phone memory, checks resume and restart, cancels a transfer, queues another file and loads a page while downloading. It verifies the bytes saved to both destinations by CRC.
 
 For the download screen suite, use the same fixture and boot commands below with a fresh data partition. Start the server with `AGAVE_PROGRESS=1 python3 test/sites.py` and run `AGAVE_PROGRESS=1 python3 test/files.py el71` or substitute `s75`. The test cancels the first transfer, retries it and checks a chunked download. It verifies file sizes and CRCs by reading both completed files back from storage. Screenshots are in `tmp/features/`.
@@ -141,9 +145,9 @@ Measured on the EL71 and S75 emulators with the default installed apps. Sizes in
 
 | Measurement | Agave |
 | --- | ---: |
-| pkg89 download | 1,674,971 |
-| Installed code reported by FW89 | 2,583,148 |
-| ELF .data + .bss | 28,064 |
+| pkg89 download | 1,674,198 |
+| Installed code reported by FW89 | 2,585,308 |
+| ELF .data + .bss | 28,080 |
 
 The ARM build reserves 23,380 bytes in the app UI allocation for the six-entry download manager. An active download adds a 32 KiB thread stack, a 10,432-byte request object and an initial 12 KiB receive buffer, plus socket, filesystem and TLS costs. Peak RAM use varies with the page and the server response. A simultaneous page request has its own allocations. Gzip responses need extra decoding memory.
 

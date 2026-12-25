@@ -18,7 +18,7 @@
 
 extern "C" int page_interrupt(void);
 extern "C" int page_resource(const char *, const char **, const char **);
-extern "C" void page_link(const char *, const char *, int, int, int, int);
+extern "C" int page_link(const char *, const char *, int, int, int, int);
 namespace WebCore {
 // ResourceHandle::start takes one reference. Defer delivery until after the loader
 // has recorded its new handle, even when a request is declined.
@@ -93,6 +93,10 @@ extern "C" void ag_limit() {
 extern "C" void ag_limit() {
 }
 #endif
+#include "RenderImage.h"
+#include "CachedImage.h"
+#include "RenderInline.h"
+#include "InlineFlowBox.h"
 #include "HTMLInputElement.h"
 #include "HTMLSelectElement.h"
 #include "HTMLTextAreaElement.h"
@@ -101,6 +105,68 @@ extern "C" void ag_limit() {
 
 extern "C" int page_control(const char *, const char *, int, int, int, int, int);
 static HTMLGenericFormElement *controls[192];
+
+static Element *linked_image(Node *a) {
+	for (Node *n = a->firstChild(); n; n = n->traverseNextNode(a))
+		if (n->hasTagName(HTMLNames::imgTag))
+			return static_cast<Element *>(n);
+	return nullptr;
+}
+
+static String image_label(Element *img) {
+	String label = img->getAttribute(HTMLNames::altAttr).domString().stripWhiteSpace();
+	return label.isEmpty() ? String("[Image]") : label;
+}
+
+// An empty replaced element can't wrap its alt text. Give image-only links
+// a real text run in the fitted rendering copy when the bitmap is unavailable.
+extern "C" void ag_image_links(MaCrossView *v) {
+	Document *doc = v->view->mainframe()->document();
+	if (!doc)
+		return;
+	for (Node *n = doc->firstChild(); n; n = n->traverseNextNode(doc)) {
+		if (!n->isLink() || !n->hasTagName(HTMLNames::aTag))
+			continue;
+		Element *img = linked_image(n);
+		if (!img || !n->textContent().stripWhiteSpace().isEmpty())
+			continue;
+		if (img->renderer() && img->renderer()->isImage()) {
+			auto cached = static_cast<RenderImage *>(img->renderer())->cachedImage();
+			if (cached && cached->canRender(1))
+				continue;
+		}
+		ExceptionCode ec = 0;
+		n->setTextContent(image_label(img), ec);
+	}
+}
+extern "C" void page_fragment(int, int, int, int);
+static void anchor(HTMLAnchorElement *a) {
+	String label = a->textContent().stripWhiteSpace();
+	IntRect r = a->getRect();
+	auto renderer = a->renderer();
+	if (label.isEmpty()) {
+		if (auto img = linked_image(a)) {
+			label = image_label(img);
+			if (img->renderer()) {
+				r = img->renderer()->absoluteBoundingBoxRect();
+				renderer = img->renderer();
+			}
+		}
+	}
+	InlineRunBox *line = nullptr;
+	int x = 0, y = 0;
+	if (renderer->isRenderInline() && renderer->absolutePosition(x, y)) {
+		line = static_cast<RenderInline *>(renderer)->firstLineBox();
+		if (line)
+			r = IntRect(x + line->xPos(), y + line->yPos(), line->width(), line->height());
+	}
+	if (!page_link(
+	            a->href().utf8().data(), label.utf8().data(), r.x(), r.y(), r.width(), r.height()))
+		return;
+	if (line)
+		for (line = line->nextLineBox(); line; line = line->nextLineBox())
+			page_fragment(x + line->xPos(), y + line->yPos(), line->width(), line->height());
+}
 
 static void collect(Document *doc, Node *start, Node *end);
 extern "C" int ag_links(MaCrossView *v, int screen) {
@@ -137,10 +203,7 @@ static void collect(Document *doc, Node *start, Node *end) {
 		if (!n->renderer())
 			continue;
 		if (n->isLink() && n->hasTagName(HTMLNames::aTag)) {
-			auto a = static_cast<HTMLAnchorElement *>(n);
-			IntRect r = a->getRect();
-			page_link(a->href().utf8().data(), a->textContent().utf8().data(), r.x(), r.y(),
-			        r.width(), r.height());
+			anchor(static_cast<HTMLAnchorElement *>(n));
 			continue;
 		}
 		String label, value;

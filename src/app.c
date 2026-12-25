@@ -24,10 +24,16 @@ struct ui {
 #endif
 	fw89_app *app;
 	fw89_screen *screen;
+	fw89_el image;
+	fw89_timer *fast;
+	bool moving;
 	struct page *p;
 	struct downloads manager;
 	bool busy, reading, ticking, paused, overlay, deferred;
 	unsigned idle, editing;
+#ifdef AGAVE_TIMING
+	uint32_t submitted;
+#endif
 	struct fw89_key queued;
 	enum navigation {
 		REPLACE,
@@ -54,7 +60,7 @@ static void build(fw89_screen *s) {
 	if (u->reading)
 		fw89_textview(s, u->chunk);
 	else if (u->pixels)
-		fw89_el_image(s, fw89_panel(s, FW89_GAP_0), 0, u->pixels, p->w, p->h, p->w);
+		u->image = fw89_el_image(s, fw89_panel(s, FW89_GAP_0), 0, u->pixels, p->w, p->h, p->w);
 	else
 		fw89_empty(s, FW89_ICON_GLOBE, "Agave", NULL);
 	fw89_softkeys(s, u->busy ? NULL : "Options", u->busy ? 0 : FW89_ICON_GLOBE,
@@ -75,6 +81,7 @@ static void chunk(struct ui *u, size_t start) {
 	memcpy(u->chunk, t + start, n);
 	u->chunk[n] = 0;
 }
+static void poll_page(void *);
 static void submit(struct ui *u, enum command cmd, int dx, int dy) {
 	struct page *p = u->p;
 	if (u->busy)
@@ -83,6 +90,10 @@ static void submit(struct ui *u, enum command cmd, int dx, int dy) {
 	p->dx = dx;
 	p->dy = dy;
 	p->cmd = cmd;
+	u->moving = cmd == MOVE || cmd == FOCUS || cmd == STEP;
+#ifdef AGAVE_TIMING
+	u->submitted = u->moving ? fw89_ms() : 0;
+#endif
 	p->changed = false;
 	p->offer = false;
 	p->loaded = false;
@@ -93,6 +104,8 @@ static void submit(struct ui *u, enum command cmd, int dx, int dy) {
 	u->idle = 0;
 	pthread_cond_signal(&p->ready);
 	pthread_mutex_unlock(&p->lock);
+	if (u->moving && !u->fast)
+		u->fast = fw89_timer_start(u->app, 20, true, poll_page, u);
 	if (cmd == OPEN || cmd == RENDER || cmd == SAVE_PAGE) {
 		snprintf(u->caption, sizeof(u->caption), "%s",
 		        cmd == OPEN     ? "Opening"
@@ -137,15 +150,17 @@ static void poll_page(void *ctx) {
 	pthread_mutex_lock(&p->lock);
 	bool done = p->changed;
 	bool refresh = done || (*p->status && strcmp(p->status, u->caption));
-	if (u->ticking && !done)
+	if ((u->moving || u->ticking) && !done)
 		refresh = false;
 	if (u->ticking && done && !p->text && !strcmp(p->status, u->caption) &&
 	        !memcmp(u->pixels, p->back, p->w * p->h * 2))
 		refresh = false;
+	bool pixels_only = done && u->moving && !p->text && !strcmp(p->status, u->caption);
 	if (refresh)
 		snprintf(u->caption, sizeof(u->caption), "%s", p->status);
 	if (done) {
 		u->busy = false;
+		u->moving = false;
 		u->ticking = false;
 		u->reading = p->text != NULL;
 		if (u->reading)
@@ -166,11 +181,22 @@ static void poll_page(void *ctx) {
 		}
 	}
 	pthread_mutex_unlock(&p->lock);
+	if (done && u->fast) {
+		fw89_timer_stop(u->fast);
+		u->fast = NULL;
+	}
 	if (done && *u->pending) {
 		open_page(u, u->pending, PUSH);
 		u->pending[0] = 0;
-	} else if (refresh)
+	} else if (pixels_only)
+		fw89_el_refresh(u->screen, u->image);
+	else if (refresh)
 		fw89_screen_rebuild(u->screen);
+#ifdef AGAVE_TIMING
+	if (done && u->submitted)
+		printf("agave: navigation %u ms focus=%d y=%d\n", (unsigned)(fw89_ms() - u->submitted),
+		        p->focus, p->y);
+#endif
 	if (done && !u->busy && p->offer && !u->paused && !u->overlay) {
 		struct fw89_dialog d = {.icon = FW89_ICON_GLOBE,
 		        .title = "Download file?",
@@ -513,10 +539,12 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 	struct page *p = u->p;
 	int d = fw89_key_digit(k), r = k->role;
 	u->idle = 0;
-	if (u->ticking && k->type == FW89_KEY_PRESS && r != FW89_ROLE_END &&
+	if (((u->ticking && k->type == FW89_KEY_PRESS) || u->moving) && r != FW89_ROLE_END &&
 	        r != FW89_ROLE_APP_SWITCHER) {
-		u->queued = *k;
-		u->deferred = true;
+		if (!u->deferred || k->type == FW89_KEY_PRESS) {
+			u->queued = *k;
+			u->deferred = true;
+		}
 		return true;
 	}
 	if (u->busy) {
@@ -629,7 +657,7 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 	        : d == 8              ? p->h - 24
 	                              : 0;
 	if (x || y) {
-		submit(u, MOVE, x, y);
+		submit(u, r == FW89_ROLE_UP || r == FW89_ROLE_DOWN ? STEP : MOVE, x, y);
 		return true;
 	}
 	return false;
@@ -705,5 +733,5 @@ const struct fw89_app_def agave_app = {.id = "agave",
         .pause = pause_app,
         .resume = resume_app,
         .open = launch};
-FW89_UI_APP("agave", "1.7", agave_app);
+FW89_UI_APP("agave", "1.8", agave_app);
 FW89_TITLE("Agave");

@@ -14,6 +14,7 @@ enum command {
 	OPEN,
 	RENDER,
 	MOVE,
+	STEP,
 	FOCUS,
 	ACTIVATE,
 	TICK,
@@ -26,6 +27,10 @@ struct link {
 	char *url, *label;
 	int x, y, w, h, kind;
 	char *value;
+	unsigned short first, lines;
+};
+struct fragment {
+	int x, y, w, h;
 };
 struct page {
 	pthread_t worker;
@@ -39,6 +44,8 @@ struct page {
 	uint16_t *back;
 	struct link links[MAX_LINKS];
 	int count;
+	struct fragment fragments[192];
+	unsigned fragments_used;
 	char *html, *text, *sub;
 	size_t len;
 	struct url origin;

@@ -32,3 +32,26 @@ hook("page/FrameView.cpp", "Element* elt = m_frame->document()->ownerElement();"
      '// FW89: hidden or detached frames may have an owner without a renderer.',
      '''    if (!elt->renderer() || !elt->document()->view())
         return clipRect;''')
+
+# Limit specified sizes before inherited em/% sizes and line boxes are resolved.
+# Clamp the computed size too, since zoom can increase it later.
+hook("css/CSSStyleSelector.cpp",
+     "void CSSStyleSelector::setFontSize(FontDescription& fontDescription, float size)\n{",
+     'extern "C" float ag_font_limit(void);',
+     '    size = min(size, ag_font_limit());')
+hook("css/CSSStyleSelector.cpp", "float zoomedSize = specifiedSize * zoomPercent;",
+     '// FW89: keep zoom within the same font ceiling.',
+     '    zoomedSize = min(zoomedSize, ag_font_limit());')
+
+# Clip only the document paint. The scrollbar still needs its entire track.
+hook("../webview/ScrollViewMC.cpp",
+     "documentDirtyRect.intersect(frameGeometry());\n\n\tcontext->save();",
+     'extern "C" int ag_scroll_rows(int, int);',
+     '''    if (!m_data->m_hasStaticBackground && !parent()) {
+        int rows = ag_scroll_rows(width(), height());
+        if (rows) {
+            int top = rows > 0 ? height() - rows : 0;
+            documentDirtyRect.intersect(IntRect(0, top, width(), rows > 0 ? rows : -rows));
+            context->clip(documentDirtyRect);
+        }
+    }''')

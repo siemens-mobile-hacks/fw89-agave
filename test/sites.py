@@ -23,6 +23,15 @@ def swatch():
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PAGES = {
+    "/one": ('<a href="/alpha">Alpha</a><br><a href="/beta">Beta</a>'
+             + '<p>Plain text between links.</p>' * 9
+             + '<a href="/beta"> <picture><source srcset="/none" type="image/avif">'
+               '<img src="/mark.png" alt="A long image description on two lines"></picture> </a>'),
+    "/scroll": ('<div style="font-size:96px">Big type</div>'
+                '<a href="/one">First</a><br><a href="/two">Second</a><br>'
+                '<a href="/three">Third</a>'
+                + ''.join(f'<div>Line {i} of text</div>' for i in range(40))
+                + '<a href="/target">Last link</a>'),
     "/queue": '<a href="/range.bin">Range</a><p><a href="/restart.bin">Restart</a><p><a href="/plain">Browse</a>',
     "/progress": '<a href="/manual.pdf">Manual</a><p><a href="/stream.bin">Stream</a>',
     "/gallery": """<h1>Agave files</h1><img src="/mark.png" alt="Swatch">
@@ -80,6 +89,8 @@ class Site(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_GET(self):
+        if self.path == "/" and os.getenv("AGAVE_SCROLL"):
+            self.path = "/scroll"
         if self.path == "/" and os.getenv("AGAVE_QUEUE"):
             self.path = "/queue"
         if self.path in ("/range.bin", "/restart.bin"):

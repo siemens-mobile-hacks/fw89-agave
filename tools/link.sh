@@ -11,5 +11,5 @@ libm=$($cc -mcpu=arm926ej-s -mthumb -print-file-name=libm.a)
 arm-none-eabi-ar x "$libgcc" _thumb1_case_{sqi,uqi,shi,uhi,si}.o _clzdi2.o _ctzsi2.o
 arm-none-eabi-ld -r --force-group-allocation --gc-sections -T ../tools/engine.ld \
  $(printf -- '-u macross_%s ' initialize view_create view_load_html view_update view_reflow event_dispatch view_set_position view_get_contents_size view_set_rendering_mode get_config set_config view_get_position) \
- -u ag_activate -u ag_style -u ag_links -u ag_limit -o core.o --start-group ON/libagave.a ps/libpicasso2_sw.a ps/libft2.a font.o jump.o runtime.o support.o quickjs-*/*.o "$libm" _thumb1_case_*.o _clzdi2.o _ctzsi2.o --end-group
+ -u ag_activate -u ag_style -u ag_links -u ag_image_links -u ag_limit -o core.o --start-group ON/libagave.a ps/libpicasso2_sw.a ps/libft2.a font.o jump.o runtime.o support.o quickjs-*/*.o "$libm" _thumb1_case_*.o _clzdi2.o _ctzsi2.o --end-group
 arm-none-eabi-objcopy $(printf -- '--redefine-sym %s ' malloc=ag_malloc calloc=ag_calloc realloc=ag_realloc free=ag_free strdup=ag_strdup malloc_size=ag_size abort=ag_abort __assert=ag_assert) core.o renderer.o

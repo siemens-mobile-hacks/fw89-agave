@@ -15,6 +15,7 @@
 
 extern void ag_style(MaCrossView *, const char *);
 extern int ag_links(MaCrossView *, int);
+extern void ag_image_links(MaCrossView *);
 extern void ag_limit(void);
 extern void ag_activate(int, const char *, bool);
 
@@ -84,6 +85,7 @@ void status(struct page *p, const char *fmt, ...) {
 	va_end(ap);
 }
 static void forget_links(struct page *p) {
+	p->fragments_used = 0;
 	while (p->count) {
 		struct link *l = &p->links[--p->count];
 		free(l->url);
@@ -92,22 +94,33 @@ static void forget_links(struct page *p) {
 	}
 	p->focus = -1;
 }
-void page_link(const char *url, const char *label, int x, int y, int w, int h) {
+void page_fragment(int x, int y, int w, int h) {
+	struct page *p = active;
+	if (p->fragments_used == sizeof(p->fragments) / sizeof(p->fragments[0]))
+		return;
+	struct link *l = &p->links[p->count - 1];
+	if (!l->lines)
+		l->first = p->fragments_used;
+	l->lines++;
+	p->fragments[p->fragments_used++] = (struct fragment){x, y, w, h};
+}
+int page_link(const char *url, const char *label, int x, int y, int w, int h) {
 	struct page *p = active;
 	struct url u;
 	if (!url || p->count >= MAX_LINKS || url_parse(&u, url) ||
 	        (!strncasecmp(url, "javascript:", 11)))
-		return;
+		return 0;
 	if (strncasecmp(url, "https://", 8) && strncasecmp(url, "http://", 7))
-		return;
+		return 0;
 	struct link *l = &p->links[p->count];
 	*l = (struct link){strdup(url), strndup(label && *label ? label : url, 100), x, y, w, h};
 	if (!l->url || !l->label) {
 		free(l->url);
 		free(l->label);
-		return;
+		return 0;
 	}
 	p->count++;
+	return 1;
 }
 
 int page_control(const char *label, const char *value, int kind, int x, int y, int w, int h) {
@@ -434,7 +447,87 @@ static bool get_page(struct page *p) {
 static int bound(int n, int max) {
 	return n <= 0 || max <= 0 ? 0 : n > max ? max : n;
 }
+float ag_font_limit(void) {
+	return active->w < 180 ? 16.f : 20.f;
+}
+
+// WebCore calls this for the outer frame only. Move clean pixels and let
+// ScrollView clip document painting to the newly visible rows.
+static int scroll_rows;
+int ag_scroll_rows(int w, int h) {
+	int dy = scroll_rows;
+	scroll_rows = 0;
+	if (!dy || w != active->w || h != active->h || abs(dy) >= h)
+		return 0;
+	uint16_t *pixels = active->back;
+	memmove(pixels + (dy < 0 ? -dy * w : 0), pixels + (dy > 0 ? dy * w : 0),
+	        (h - abs(dy)) * w * sizeof(*pixels));
+	return dy;
+}
+static void invert(struct page *p, int x, int y, int w, int h) {
+	x -= p->x;
+	y -= p->y;
+	int end = bound(x + w, p->w), bottom = bound(y + h, p->h);
+	for (int i = bound(y, p->h); i < bottom; i++)
+		for (int j = bound(x, p->w); j < end; j++)
+			p->back[i * p->w + j] ^= 0xffff;
+}
+static void highlight(struct page *p) {
+	if (p->focus < 0)
+		return;
+	struct link *l = &p->links[p->focus];
+	invert(p, l->x, l->y, l->w, l->h);
+	for (unsigned i = 0; i < l->lines; i++) {
+		struct fragment *f = &p->fragments[l->first + i];
+		invert(p, f->x, f->y, f->w, f->h);
+	}
+}
+// Include wrapped lines when revealing a link near the edge of the viewport.
+static int link_bottom(struct page *p, struct link *l) {
+	int bottom = l->y + l->h;
+	for (unsigned i = 0; i < l->lines; i++) {
+		struct fragment *f = &p->fragments[l->first + i];
+		if (f->y + f->h > bottom)
+			bottom = f->y + f->h;
+	}
+	return bottom;
+}
+// Follow visual order even when a main landmark reordered the link list.
+static bool earlier(struct link *a, struct link *b) {
+	if (a->y != b->y)
+		return a->y < b->y;
+	if (a->x != b->x)
+		return a->x < b->x;
+	return a < b;
+}
+static void vertical(struct page *p) {
+	bool down = p->dy > 0;
+	struct link *current = p->focus >= 0 ? &p->links[p->focus] : NULL, *best = NULL;
+	for (int i = 0; i < p->count; i++) {
+		struct link *l = &p->links[i];
+		if (l == current || l->w <= 0 || l->h <= 0 || l->x >= p->x + p->w || l->x + l->w <= p->x)
+			continue;
+		if (current && earlier(current, l) != down)
+			continue;
+		if (l->y + l->h <= p->y + (down ? 0 : p->dy) || l->y >= p->y + p->h + (down ? p->dy : 0))
+			continue;
+		if (!best || earlier(l, best) == down)
+			best = l;
+	}
+	if (best) {
+		p->focus = best - p->links;
+		int bottom = link_bottom(p, best);
+		if (best->y < p->y || bottom - best->y > p->h)
+			p->y = best->y;
+		else if (bottom > p->y + p->h)
+			p->y = bottom - p->h;
+	} else
+		p->y += p->dy;
+}
 static void paint(struct page *p) {
+	scroll_rows = 0;
+	int old_x = p->x, old_y = p->y;
+	bool navigation = p->cmd == MOVE || p->cmd == STEP || p->cmd == FOCUS;
 	MC_RECT r = {0, 0, p->w, p->h};
 	MC_SIZE size = {0};
 	macross_view_get_contents_size(view, &size);
@@ -442,12 +535,22 @@ static void paint(struct page *p) {
 		reader(p, "Text: wide page");
 		return;
 	}
-	if (p->cmd == FOCUS && p->count) {
+	// Undo the old XOR before moving the backing pixels.
+	if (navigation)
+		highlight(p);
+	if (p->cmd == STEP)
+		vertical(p);
+	else if (p->cmd == FOCUS && p->count) {
 		p->focus = p->focus < 0 ? (p->dx < 0 ? p->count - 1 : 0)
 		                        : (p->focus + p->count + p->dx) % p->count;
 		struct link *l = &p->links[p->focus];
 		p->x = l->x - 8;
-		p->y = l->y - p->h / 3;
+		int bottom = link_bottom(p, l);
+		if (l->y < p->y || bottom > p->y + p->h) {
+			p->y = l->y - p->h / 3;
+			if (bottom > p->y + p->h)
+				p->y = bottom - l->y > p->h ? l->y : bottom - p->h;
+		}
 	} else if (p->cmd == MOVE) {
 		p->focus = -1;
 		p->x += p->dx;
@@ -455,9 +558,20 @@ static void paint(struct page *p) {
 	}
 	p->x = p->fit ? 0 : bound(p->x, size.w - p->w + 8);
 	p->y = bound(p->y, size.h - p->h + 8);
-	macross_view_set_position(view, p->x, p->y);
-	macross_view_get_position(view, &p->x, &p->y);
-	macross_view_update(view, &r);
+	if (!navigation || old_x != p->x || old_y != p->y) {
+		macross_view_set_position(view, p->x, p->y);
+		macross_view_get_position(view, &p->x, &p->y);
+		if (navigation && p->fit && p->x == old_x)
+			scroll_rows = p->y - old_y;
+		if (!navigation || old_x != p->x || old_y != p->y)
+			macross_view_update(view, &r);
+		scroll_rows = 0;
+	}
+	if (p->cmd == STEP && p->focus >= 0) {
+		struct link *l = &p->links[p->focus];
+		if (l->y + l->h <= p->y || l->y >= p->y + p->h)
+			p->focus = -1;
+	}
 	if ((p->cmd == OPEN || p->cmd == RENDER) && p->fit && !p->script && !p->resources) {
 		// Exclude the scrollbar and page border from the blank-screen check.
 		bool blank = true;
@@ -472,14 +586,7 @@ static void paint(struct page *p) {
 			return;
 		}
 	}
-	if (p->focus >= 0) {
-		struct link *l = &p->links[p->focus];
-		int x = bound(l->x - p->x, p->w - 1), y = bound(l->y - p->y, p->h - 1);
-		int end = bound(x + (l->w ? l->w : 40), p->w);
-		for (int i = y; i < y + (l->h ? l->h : 14) && i < p->h; i++)
-			for (int j = x; j < end; j++)
-				p->back[i * p->w + j] ^= 0xffff;
-	}
+	highlight(p);
 	if (p->cmd != TICK)
 		printf("agave: paint %dx%d viewport=%dx%d xy=%d,%d links=%d fit=%d js=%d peak=%u\n", size.w,
 		        size.h, p->w, p->h, p->x, p->y, p->count, p->fit, p->script,
@@ -627,6 +734,7 @@ static void handle(struct page *p) {
 		if (p->fit && strcmp(p->address, HOME)) {
 			macross_view_set_rendering_mode(view, MC_RENDERING_SMARTFIT, p->w - 6);
 			ag_style(view, fit_css);
+			ag_image_links(view);
 		}
 		macross_view_reflow(view);
 		p->y = ag_links(view, p->fit ? p->h : 0);
