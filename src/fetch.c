@@ -29,6 +29,7 @@ struct fetch {
 	pthread_t thread;
 	pthread_mutex_t lock;
 	bool cancel, save, page;
+	struct file_request *file;
 	struct fetch_progress p;
 	struct fetch_result res;
 	char request[URL_MAX + 512 + FORM_MAX + 1024];
@@ -362,6 +363,17 @@ static void parse_headers(struct fetch_result *res, char *buf, size_t header_len
 				if (iequals(line, name_n, "set-cookie") && res->cookie_count < 4 &&
 				        strlen(value) < COOKIE_MAX) {
 					strcpy(res->cookies[res->cookie_count++], value);
+				} else if (iequals(line, name_n, "content-range")) {
+					if (*res->range || strlen(value) >= sizeof(res->range))
+						res->bad_length = true;
+					else
+						strcpy(res->range, value);
+				} else if (iequals(line, name_n, "etag") ||
+				           iequals(line, name_n, "last-modified")) {
+					bool tag = iequals(line, name_n, "etag");
+					if (*value && strlen(value) < sizeof(res->validator) &&
+					        !strpbrk(value, "\r\n") && (tag ? *value == '"' : !*res->validator))
+						strcpy(res->validator, value);
 				} else if (iequals(line, name_n, "content-length")) {
 					char *end;
 					errno = 0;
@@ -418,19 +430,67 @@ static bool gzip_ready(struct fetch_result *res, const char *wire) {
 	return true;
 }
 
-// Stream identity-encoded downloads directly to the atomic file update.
-// Keep just the current receive buffer, including any partial framing line.
+// Only append the exact requested suffix of the same representation.
+static bool range_number(const char **src, char delimiter, uint32_t *out) {
+	char *end;
+	if (!isdigit((unsigned char)**src))
+		return false;
+	errno = 0;
+	unsigned long value = strtoul(*src, &end, 10);
+	if (errno || value >= UINT32_MAX || *end != delimiter)
+		return false;
+	*src = end + 1;
+	*out = value;
+	return true;
+}
+static bool valid_suffix(struct file_request *file, struct fetch_result *r) {
+	const char *p = r->range;
+	uint32_t first, last, total;
+	if (!file->out.file || !file->offset || strncasecmp(p, "bytes ", 6))
+		return false;
+	p += 6;
+	if (!range_number(&p, '-', &first) || !range_number(&p, '/', &last) ||
+	        !range_number(&p, 0, &total) || first != file->offset || first > last ||
+	        last + 1 != total || (file->total && file->total != total) ||
+	        (r->has_length && r->content_length != total - first) ||
+	        (*file->validator && *r->validator && strcmp(file->validator, r->validator)))
+		return false;
+	file->total = total;
+	return true;
+}
+static void reset_file(struct file_request *file) {
+	output_finish(&file->out, -ECANCELED);
+	file->offset = file->total = 0;
+	file->validator[0] = 0;
+}
+
+// Stream to a pending update. Pause keeps its handle open, even on phone flash.
 static int stream_file(struct fetch *f, int fd, char *buf, size_t cap, size_t len, uint32_t *last) {
 	struct fetch_result *r = &f->res;
-	struct output out = {0};
+	struct file_request *file = f->file;
+	int err = 0;
 	if (r->unsupported || r->bad_length)
 		return -EINVAL;
-	int err = output_begin(&out, &f->url, NULL);
-	if (err)
-		return err;
+	if (r->status == 206) {
+		if (!valid_suffix(file, r))
+			return -EINVAL;
+		printf("agave: resumed at %u of %u\n", (unsigned)file->offset, (unsigned)file->total);
+	} else {
+		// Range ignored or If-Range failed. Never append a full response.
+		if (file->offset)
+			printf("agave: download restarting\n");
+		reset_file(file);
+		err = output_begin_at(&file->out, &f->url, NULL, file->folder);
+		if (err)
+			return err;
+		file->total = r->has_length && !r->chunked ? r->content_length : 0;
+		strcpy(file->validator, r->validator);
+	}
+	r->len = file->offset;
 	pthread_mutex_lock(&f->lock);
-	strcpy(f->p.filename, strrchr(out.path, '/') + 1);
-	f->p.total = r->has_length && !r->chunked ? r->content_length : 0;
+	strcpy(f->p.filename, strrchr(file->out.path, '/') + 1);
+	f->p.total = file->total;
+	f->p.bytes = file->offset;
 	pthread_mutex_unlock(&f->lock);
 	uint32_t left = r->content_length;
 	enum {
@@ -460,11 +520,12 @@ static int stream_file(struct fetch *f, int fd, char *buf, size_t cap, size_t le
 					err = -EFBIG;
 					break;
 				}
-				err = fw89_fs_write(out.file, buf + pos, n);
+				err = fw89_fs_write(file->out.file, buf + pos, n);
 				if (err)
 					break;
 				pos += n;
 				r->len += n;
+				file->offset = r->len;
 				if (framed)
 					left -= n;
 				set_bytes(f, r->len);
@@ -523,9 +584,17 @@ static int stream_file(struct fetch *f, int fd, char *buf, size_t cap, size_t le
 	}
 	if (!err && cancelled(f))
 		err = -ECANCELED;
-	err = output_finish(&out, err);
+	if (!err && file->total && file->offset != file->total)
+		err = -EIO;
+	if (err && file->offset && (!file->total || file->offset < file->total) &&
+	        (err == -ECANCELED || err == -ETIMEDOUT || err == -ECONNRESET || err == -EIO ||
+	                err == -EPIPE))
+		return err;
+	err = output_finish(&file->out, err);
 	if (!err)
-		strcpy(r->saved, out.path);
+		strcpy(r->saved, file->out.path);
+	else
+		reset_file(file);
 	return err;
 }
 
@@ -628,7 +697,8 @@ static void *run(void *arg) {
 		memset(res, 0, sizeof(*res));
 	}
 	pthread_mutex_lock(&f->lock);
-	f->p.total = res->chunked || res->content_length > FETCH_MAX ? 0 : res->content_length;
+	if (!f->save)
+		f->p.total = res->chunked || res->content_length > FETCH_MAX ? 0 : res->content_length;
 	pthread_mutex_unlock(&f->lock);
 	res->len = res->no_body ? 0 : len - header_len;
 	// A normal link to a file needs an explicit Save before we fetch its body.
@@ -641,7 +711,16 @@ static void *run(void *arg) {
 		res->len = 0;
 		goto out;
 	}
-	if (f->save && res->status == 200 && !res->gzip) {
+	if (f->save && res->status != 200 && res->status != 206)
+		goto out;
+	if (f->save && res->gzip) {
+		if (res->status != 200 || res->bad_length) {
+			err = -EINVAL;
+			goto out;
+		}
+		reset_file(f->file);
+	}
+	if (f->save && !res->gzip) {
 		memmove(buf, buf + header_len, res->len);
 		size_t initial = res->len;
 		res->len = 0;
@@ -670,8 +749,8 @@ static void *run(void *arg) {
 			res->len = res->content_length;
 			break;
 		}
-		if (res->gzip && !res->unsupported && res->status == 200 && res->len >= probe_at &&
-		        res->len < FETCH_MAX) {
+		if (!f->save && res->gzip && !res->unsupported && res->status == 200 &&
+		        res->len >= probe_at && res->len < FETCH_MAX) {
 			if (gzip_ready(res, buf + header_len))
 				goto out;
 			probe_at *= 2;
@@ -716,6 +795,21 @@ static void *run(void *arg) {
 	buf[res->len] = '\0';
 	res->body = buf;
 	buf = NULL;
+	if (f->save) {
+		struct file_request *file = f->file;
+		err = fetch_unpack(res);
+		if (!err && (res->shortened || res->truncated))
+			err = -EIO;
+		if (!err)
+			err = output_begin_at(&file->out, &f->url, NULL, file->folder);
+		for (size_t off = 0; !err && off < res->len; off += 4096)
+			err = cancelled(f) ? -ECANCELED
+			                   : fw89_fs_write(file->out.file, res->body + off,
+			                             res->len - off < 4096 ? res->len - off : 4096);
+		err = output_finish(&file->out, err);
+		if (!err)
+			strcpy(res->saved, file->out.path);
+	}
 out:
 	free(buf);
 	if (f->tls) {
@@ -738,6 +832,11 @@ out:
 #undef SINCE
 	}
 #endif
+	if (f->save && !err && *res->saved) {
+		extern void verify_file(const char *);
+		verify_file(res->saved);
+		printf("agave: saved %s bytes=%u\n", res->saved, (unsigned)res->len);
+	}
 	res->err = err;
 	if (err)
 		res->len = 0;
@@ -749,7 +848,7 @@ out:
 }
 
 fetch *fetch_start(const struct url *u, const char *post, const char *cookies, enum fetch_mode mode,
-        int prio, int *err) {
+        struct file_request *file, int prio, int *err) {
 	struct fetch *f = calloc(1, sizeof(*f));
 	pthread_attr_t attr;
 	int r;
@@ -761,7 +860,15 @@ fetch *fetch_start(const struct url *u, const char *post, const char *cookies, e
 	bool save = mode == FILE_REQUEST;
 	f->save = save;
 	f->page = mode == PAGE_REQUEST;
-	char headers[128] = "";
+	f->file = file;
+	char headers[256] = "";
+	if (file && file->offset) {
+		f->p.bytes = file->offset;
+		f->p.total = file->total;
+		snprintf(headers, sizeof(headers), "Range: bytes=%u-\r\n%s%s%s", (unsigned)file->offset,
+		        *file->validator ? "If-Range: " : "", file->validator,
+		        *file->validator ? "\r\n" : "");
+	}
 	if (post)
 		snprintf(headers, sizeof(headers),
 		        "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %u\r\n",
@@ -769,7 +876,7 @@ fetch *fetch_start(const struct url *u, const char *post, const char *cookies, e
 	int bytes = snprintf(f->request, sizeof(f->request),
 	        "%s %s HTTP/1.1\r\n"
 	        "Host: %s%s%s\r\n"
-	        "User-Agent: FW89-Agave/1.6\r\n"
+	        "User-Agent: FW89-Agave/1.7\r\n"
 	        "Accept: text/html, text/plain;q=0.9, */*;q=0.5\r\n"
 	        "Accept-Encoding: %s\r\n"
 	        "%s%s%s%sConnection: close\r\n\r\n%s",

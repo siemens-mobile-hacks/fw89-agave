@@ -307,7 +307,7 @@ static bool direct_image(struct page *p, const struct fetch_result *r) {
 }
 #ifdef AGAVE_VERIFY_SAVES
 #include <zlib.h>
-static void verify_file(const char *path) {
+void verify_file(const char *path) {
 	int fd = fw89_fs_open(path, NULL, NULL);
 	if (fd < 0)
 		return;
@@ -322,59 +322,30 @@ static void verify_file(const char *path) {
 	if (!n)
 		printf("agave: readback %u %08x\n", nbytes, sum);
 }
+#else
+void verify_file(const char *path) {
+}
 #endif
 static void save_file(struct page *p) {
-	struct fetch_result r = {0};
-	struct url u = p->origin;
 	struct output out = {0};
-	const char *data = p->html, *extension = p->picture ? p->extension : p->raw ? "txt" : "html";
-	size_t len = p->len;
-	int err = 0;
-	bool fetch = p->cmd == DOWNLOAD;
-	if (fetch) {
-		p->post = false;
-		err = url_parse(&u, p->requested);
-		if (!err)
-			err = download(p, &u, &r, 0);
-		if (!err && (r.status != 200 || r.shortened || r.truncated))
-			err = -EIO;
-		data = r.body;
-		len = r.len;
-		extension = NULL;
-	}
-	if (!err && !*r.saved) {
-		if (!data)
-			err = -EIO;
-		else
-			err = output_begin(&out, &u, extension);
-		if (!err) {
-			for (size_t off = 0; off < len && !err; off += 4096) {
-				if (p->cancel || p->stop) {
-					err = -ECANCELED;
-					break;
-				}
-				err = fw89_fs_write(out.file, data + off, len - off < 4096 ? len - off : 4096);
-			}
-			err = output_finish(&out, err);
-			if (!err)
-				strcpy(r.saved, out.path);
+	const char *extension = p->picture ? p->extension : p->raw ? "txt" : "html";
+	int err = p->html ? output_begin(&out, &p->origin, extension) : -EIO;
+	for (size_t off = 0; off < p->len && !err; off += 4096) {
+		if (p->cancel || p->stop) {
+			err = -ECANCELED;
+			break;
 		}
+		err = fw89_fs_write(out.file, p->html + off, p->len - off < 4096 ? p->len - off : 4096);
 	}
+	err = output_finish(&out, err);
 	if (!err) {
-#ifdef AGAVE_VERIFY_SAVES
-		verify_file(r.saved);
-#endif
-		status(p, "%s %s", !fetch && p->partial ? "Partial:" : "Saved", strrchr(r.saved, '/') + 1);
-		printf("agave: saved %s bytes=%u\n", r.saved, (unsigned)len);
+		verify_file(out.path);
+		status(p, "%s %s", p->partial ? "Partial:" : "Saved", strrchr(out.path, '/') + 1);
+		printf("agave: saved %s bytes=%u\n", out.path, (unsigned)p->len);
 	} else {
-		status(p, "%s",
-		        p->cancel           ? "Cancelled"
-		        : err == -ENOSPC    ? "Storage full"
-		        : err == -ETIMEDOUT ? "Timed out"
-		                            : "Save failed");
-		printf("agave: save failed %d status=%d\n", err, r.status);
+		status(p, "%s", p->cancel ? "Cancelled" : err == -ENOSPC ? "Storage full" : "Save failed");
+		printf("agave: save failed %d\n", err);
 	}
-	free(r.body);
 }
 
 static bool get_page(struct page *p) {
@@ -530,7 +501,7 @@ static void handle(struct page *p) {
 		printf("agave: history cleared err=%d\n", err);
 		return;
 	}
-	if (p->cmd == SAVE_PAGE || p->cmd == DOWNLOAD) {
+	if (p->cmd == SAVE_PAGE) {
 		save_file(p);
 		return;
 	}

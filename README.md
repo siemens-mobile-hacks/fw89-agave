@@ -2,7 +2,7 @@
 
 Agave as an installable FW89 keypad browser. It connects directly over HTTP or HTTPS. Rendering, text extraction, image decoding and optional JavaScript all run on the phone.
 
-**agave.pkg89** installs Agave 1.6 with QuickJS. In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
+**agave.pkg89** installs Agave 1.7 with QuickJS. In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
 
 ## Controls
 
@@ -30,12 +30,16 @@ With Fit width, scripts off and resources off, Agave removes inline scripts, tem
 
 ### Files and images
 
-The left softkey opens Options. Saved files appear in **Files → Phone → Downloads** (`/data/Downloads`). Agave chooses a name from the final URL and adds a number when the file already exists. It never launches a downloaded program. The transfer runs on a worker thread. Use Stop to cancel.
+The left softkey opens Options. The default destination for downloads and saved pages is **Files → Phone → Downloads** (`/data/Downloads`). Agave chooses a name from the final URL and adds a number when the file already exists. It never launches a downloaded program.
 
-* Press **1** or choose **Options → Download link** to list the current page’s links. The list starts on the focused link, or at the first link when none is selected. Choose one to save it directly. **Download URL** opens an address editor. Opening a normal link to an attachment or unsupported binary response also offers Save. Confirming this prompt makes a fresh GET.
+* Press **1** or choose **Options → Download link** to list the current page’s links. The list starts on the focused link, or at the first link when none is selected. Choose one to open **Save to**. **Download URL** opens an address editor. Opening a normal link to an attachment or unsupported binary response also offers Save. Confirming this prompt opens the same picker. Each download makes a fresh GET.
 * **Save HTML** writes the retained HTML before reflow, independent of changes made by scripts. The file contains no bundled images, stylesheets or scripts from other requests. **Save partial HTML** warns that a page hit the limit or that the decoder skipped inline data. Use **Download URL** to try a full source transfer. Plain text pages have **Save text**.
 * **Images** lists up to 32 HTTP(S) image references in the downloaded markup. Choose one to fetch it explicitly and preview its first frame at screen size. **Save image** stores the original file bytes, including the other frames, without rescaling. Direct HTTP(S) image URLs also open in the viewer. Back fetches the previous page. **Load resources** is the separate option for automatic inline images.
-* The **Download** screen shows the destination filename, received size and average speed. If the server reports the size, Agave shows a progress bar, percentage and estimated time remaining. Otherwise an animated Receiving label indicates activity. Press **Cancel** to discard the unfinished file and return to the page. After a successful download the page title shows the saved filename.
+* The **Download** screen shows the destination filename, received size and average speed. If the server reports the size, Agave shows a progress bar, percentage and estimated time remaining. Otherwise an animated Receiving label indicates activity. Press **Hide** to browse while the transfer continues.
+* In **Save to**, press Centre for the default **Downloads** folder, or open the phone or a mounted card, enter or create a folder and press **Save**. The destination applies to this transfer. Saving an already open page or image still uses the default folder.
+* **Options → Downloads** shows up to six transfers. Press Up once from Address to reach it. Open a row and press **Options** to pause, resume, retry or cancel. Only one file transfers at a time alongside browsing. Pausing a file frees the download slot for another queued file. Once the list fills, new transfers reuse finished entries without removing saved files.
+* Resume sends a byte range from the last successful write and includes an If-Range validator when a strong ETag or Last-Modified is available. Agave checks the returned range and total before appending. Without a validator it cannot detect a same-size change on the server. A full response restarts from zero. A rejected range (416) retries as a full request. Servers that insist on gzip also restart from zero. Cancellation discards the temporary file. The queue and partial transfers live only while Agave is running. Closing Agave discards unfinished work.
+* When site data is enabled, a download uses the cookies for its initial URL at selection time. Agave drops that snapshot on redirects and when you block or clear site data. File transfers do not update the page cookie store.
 * Downloads request identity encoding and stream through a bounded receive buffer to a temporary file. Agave commits the completed file after checking the transfer framing. Free phone storage and the filesystem limit file size. Responses that insist on gzip use the bounded page decoder. Truncated or shortened downloads are rejected. Image preview also uses the 384 KiB page limit. Choose **Download link** for larger pictures.
 
 ### Bookmarks and history
@@ -57,7 +61,7 @@ Use 4 and 6 to focus fields and Center to edit. Password fields use the firmware
 
 ## Live site tests
 
-The 1.6 release archive includes download screenshots and test logs in progress/, the 1.5 controls verification in controls/, plus the feature gallery in features/index.html and the 1.4 test results in features/RESULTS.md. See [50-site survey](POPULAR.md) for 1.3 measurements and [earlier live tests](LIVE.md) for the 1.2 results. Open popular/index.html in the bundle to compare native screenshots. For extended GPRS use, build FW89 with commit `c03cbe4ab` on `fw89-agave-sdk`. This fixes a receive buffer leak in the firmware. Installing the app alone leaves the original modem code in place. The SDK ABI is unchanged.
+The 1.7 release archive includes background download screenshots and test logs in downloads/, the 1.6 progress captures in progress/, the 1.5 controls verification in controls/, plus the feature gallery in features/index.html and the 1.4 test results in features/RESULTS.md. See [50-site survey](POPULAR.md) for 1.3 measurements and [earlier live tests](LIVE.md) for the 1.2 results. Open popular/index.html in the bundle to compare native screenshots. For extended GPRS use, build FW89 with commit `c03cbe4ab` on `fw89-agave-sdk`. This fixes a receive buffer leak in the firmware. Installing the app alone leaves the original modem code in place. The SDK ABI is unchanged.
 
 ## Build
 
@@ -103,6 +107,8 @@ PACKAGE="$PWD/build/live.pkg89" bash test/boot.sh el71
 python3 test/live.py el71 tmp/live 123456789
 ```
 
+For the queue suite start `AGAVE_QUEUE=1 python3 test/sites.py` and use the fixture and boot commands below with fresh emulator storage. Run `AGAVE_QUEUE=1 python3 test/files.py el71` or substitute `s75`. The suite selects phone memory, checks resume and restart, cancels a transfer, queues another file and loads a page while downloading. It verifies the bytes saved to both destinations by CRC.
+
 For the download screen suite, use the same fixture and boot commands below with a fresh data partition. Start the server with `AGAVE_PROGRESS=1 python3 test/sites.py` and run `AGAVE_PROGRESS=1 python3 test/files.py el71` or substitute `s75`. The test cancels the first transfer, retries it and checks a chunked download. It verifies file sizes and CRCs by reading both completed files back from storage. Screenshots are in `tmp/features/`.
 
 For the file and library suite, start `AGAVE_FILES=1 python3 test/sites.py` in another terminal. Use a fresh emulator data partition. Run the following from the project directory and repeat with s75. The fixture reads back saved files on the device and compares their lengths and CRC32 checksums with the server fixtures in the test driver.
@@ -135,9 +141,11 @@ Measured on the EL71 and S75 emulators with the default installed apps. Sizes in
 
 | Measurement | Agave |
 | --- | ---: |
-| pkg89 download | 1,670,923 |
-| Installed code reported by FW89 | 2,577,508 |
+| pkg89 download | 1,674,971 |
+| Installed code reported by FW89 | 2,583,148 |
 | ELF .data + .bss | 28,064 |
+
+The ARM build reserves 23,380 bytes in the app UI allocation for the six-entry download manager. An active download adds a 32 KiB thread stack, a 10,432-byte request object and an initial 12 KiB receive buffer, plus socket, filesystem and TLS costs. Peak RAM use varies with the page and the server response. A simultaneous page request has its own allocations. Gzip responses need extra decoding memory.
 
 In the 1.1 fixture tests, the wide page without subresources peaked at 644,714 bytes of tracked renderer allocations on EL71 with scripts disabled and 719,280 with scripts enabled. S75 measured 643,135 and 717,701. At first paint with scripts, CSS and PNG the figures were 875,942 and 874,363 bytes respectively. These peaks include the renderer's allocation headers. Additional costs include two RGB565 surfaces (236,160 bytes on EL71 and 67,584 on S75), a 128 KiB worker stack, a 32 KiB fetch stack during requests, HTML, link copies, network/TLS buffers, SDK decoder memory, allocator overhead, the UI and about 42 KiB when the optional site store is allocated.
 

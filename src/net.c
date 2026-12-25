@@ -118,10 +118,7 @@ int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t res
 		if (p->site_data)
 			sites_header(u, cookies, sizeof(cookies));
 		fetch *f = fetch_start(u, post ? p->body : NULL, cookies,
-		        sub || p->post       ? RESOURCE_REQUEST
-		        : p->cmd == DOWNLOAD ? FILE_REQUEST
-		                             : PAGE_REQUEST,
-		        80, &err);
+		        sub || p->post ? RESOURCE_REQUEST : PAGE_REQUEST, NULL, 80, &err);
 		if (!f)
 			return err ? err : -ENOMEM;
 		struct fetch_progress state;
@@ -135,12 +132,7 @@ int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t res
 			if (!sub) {
 				static const char *steps[] = {
 				        "Resolving", "Connecting", "Securing", "Requesting", "Loading"};
-				if (p->cmd == DOWNLOAD) {
-					pthread_mutex_lock(&p->lock);
-					p->transfer = state;
-					snprintf(p->status, sizeof(p->status), "%s", steps[state.state]);
-					pthread_mutex_unlock(&p->lock);
-				} else if (state.bytes)
+				if (state.bytes)
 					status(p, "Loading %lu KB", (unsigned long)(state.bytes / 1024));
 				else
 					status(p, "%s", steps[state.state]);

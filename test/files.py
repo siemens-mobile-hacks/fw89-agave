@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Run after boot.sh with the fixture package and AGAVE_FILES=1 or AGAVE_PROGRESS=1 test/sites.py running."""
+"""Run after boot.sh with the fixture package and AGAVE_FILES=1, AGAVE_PROGRESS=1 or AGAVE_QUEUE=1 test/sites.py running."""
 import os
 from pathlib import Path
 import re
@@ -53,13 +53,58 @@ def saved(data, suffix):
 
 
 def menu(i, pattern, shot=None):
-    keys = "up " * (19 - i) if i > 9 else "down " * i
+    keys = "up " * (20 - i) if i > 9 else "down " * i
     step("f1 " + keys + "kp_enter", pattern, shot)
 
 
 sample = b"a\0b" + bytes(range(256))*4
 time.sleep(1)
 step("6", "agave: paint")
+if os.getenv("AGAVE_QUEUE"):
+    step("kp_enter", "agave: paint .*links=3")
+    step("6", "agave: paint .*links=3")
+    step("1", "agave: list Download link count=3")
+    step("kp_enter", "ui: shown agave/folder-pick", "destination")
+    step("down kp_enter", "ui: shown agave/folder-pick", "phone")
+    step("f1", "agave: download started total=16064", "active")
+    step("f2", "ui: shown agave/page")
+    step("6", "agave: paint .*links=3", "browsing")
+    menu(19, "ui: shown agave/downloads", "manager")
+    step("kp_enter", "ui: shown agave/transfer")
+    paused = step("f1 kp_enter", r"agave: download Paused offset=([1-9][0-9]*)", "paused")
+    step("f1 kp_enter", f"agave: resumed at {paused[1]} of 16064", "resumed")
+    step("", saved(bytes(range(251)) * 64, "range.bin").replace("/Downloads/", "/"), "complete")
+    step("f2", "ui: shown agave/downloads")
+    step("f2", "ui: shown agave/page")
+    step("1", "agave: list Download link count=3")
+    step("kp_enter kp_enter", "agave: download started total=16064")
+    step("f1 kp_enter", "agave: download Paused offset=[1-9]")
+    step("f1 kp_enter", "agave: download restarting")
+    step("f1 down kp_enter", "agave: download Cancelled", "cancelled")
+    step("f2", "ui: shown agave/page")
+    # Retry the cancelled URL, queue a second file, and make an independent page request.
+    start = serial.stat().st_size
+    step("1 kp_enter kp_enter", "agave: download started total=16064")
+    step("f2", "ui: shown agave/page")
+    step("1 up kp_enter kp_enter", "ui: shown agave/transfer", "queued")
+    step("f2", "ui: shown agave/page")
+    step("6", "agave: paint .*links=3")
+    step("kp_enter", "agave: plain text", "concurrent")
+    menu(19, "ui: shown agave/downloads", "queue")
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        with serial.open("rb") as stream:
+            stream.seek(start)
+            log = stream.read().decode(errors="replace")
+        if "agave: saved /data/Downloads/range.bin" in log:
+            break
+        time.sleep(.5)
+    assert log.index("agave: plain text") < log.index("agave: saved /data/Downloads/restart.bin")
+    for filename in ("restart.bin", "range.bin"):
+        assert re.search(saved(bytes(range(251)) * 64, filename), log)
+    print(board, "background queue passed")
+    sys.exit(0)
+
 if os.getenv("AGAVE_PROGRESS"):
     step("kp_enter", "agave: paint .*links=2")
     data = bytes(range(256)) * 32
@@ -69,26 +114,30 @@ if os.getenv("AGAVE_PROGRESS"):
             step("6", "agave: paint .*links=2")
         step("1", "agave: list Download link count=2")
         total = 0 if shot == "unknown" else len(data)
-        step("kp_enter", f"agave: download started total={total}")
+        step("kp_enter kp_enter", f"agave: download started total={total}")
         time.sleep(2)
         emu("shot", str((out / (board + "-" + shot + ".png")).resolve()))
         if shot == "cancel":
-            step("f2", "agave: save failed -125", "cancelled")
+            step("f1 down kp_enter", "agave: download Cancelled", "cancelled")
         else:
             step("", saved(data, name_on_disk), shot + "-saved")
+        step("f2", "ui: shown agave/page")
     sys.exit(0)
 
 step("kp_enter", "agave: paint .*links=3", "page")
 menu(10, "agave: bookmarks 1 err=0", "added")
 menu(13, saved(PAGES["/gallery"].encode(), "10.0.2.2.html"), "html")
 menu(14, "agave: list Download link count=3", "downloads")
-step("kp_enter", saved(sample, "sample.bin"), "file")
+step("kp_enter kp_enter", saved(sample, "sample.bin"), "file")
+step("f2", "ui: shown agave/page")
 step("6", "agave: paint .*links=3")
 step("kp_enter", r"ui: shown agave/page\+dialog", "confirm")
-step("f1", saved(sample, "sample-1.bin"), "duplicate")
+step("f1 kp_enter", saved(sample, "sample-1.bin"), "duplicate")
+step("f2", "ui: shown agave/page")
 step("6", "agave: paint .*links=3")
 step("1", "agave: list Download link count=3", "selected")
-step("kp_enter", "agave: save failed", "failed")
+step("kp_enter kp_enter", "agave: save failed", "failed")
+step("f2", "ui: shown agave/page")
 menu(12, "agave: list Images count=1", "images")
 step("kp_enter", "agave: picture 36x12 png", "picture")
 menu(13, saved(PAGES["/mark.png"], "mark.png"), "saved")

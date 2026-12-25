@@ -2,7 +2,7 @@
 #pragma once
 #include "sites.h"
 #include "library.h"
-#include "fetch.h"
+
 #include "html.h"
 #include <stdint.h>
 #include <pthread.h>
@@ -19,7 +19,6 @@ enum command {
 	TICK,
 	CLEAR,
 	SAVE_PAGE,
-	DOWNLOAD,
 	BOOKMARK,
 	CLEAR_RECENT
 };
@@ -34,7 +33,6 @@ struct page {
 	pthread_cond_t ready;
 	atomic_bool stop, cancel;
 	enum command cmd;
-	struct fetch_progress transfer;
 	int w, h, dx, dy, focus, x, y;
 	bool fit, script, resources, plain, changed, raw, loaded, shortened;
 	char requested[URL_MAX + 1], address[URL_MAX + 1], status[96], title[64];
@@ -52,6 +50,7 @@ struct page {
 	unsigned ticks;
 	char input[1025], body[FORM_MAX + 1];
 };
+void verify_file(const char *path);
 int worker_start(struct page *);
 void worker_close(struct page *);
 void *ag_malloc(size_t);

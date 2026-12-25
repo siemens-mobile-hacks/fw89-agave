@@ -101,12 +101,13 @@ int toggle_mark(struct library *lib, const char *url) {
 	return change(&lib->marks, "bookmarks", url, true);
 }
 
-#ifndef DOWNLOADS
-#define DOWNLOADS "/data/Downloads"
-#endif
 // Derive one safe component from the URL. Never accept a server-supplied path.
 int output_begin(struct output *out, const struct url *u, const char *extension) {
-	if (mkdir(DOWNLOADS, 0777) < 0 && errno != EEXIST)
+	return output_begin_at(out, u, extension, DOWNLOADS);
+}
+int output_begin_at(
+        struct output *out, const struct url *u, const char *extension, const char *folder) {
+	if (!strcmp(folder, DOWNLOADS) && mkdir(folder, 0777) < 0 && errno != EEXIST)
 		return -errno;
 	const char *start = u->path, *end = start + strcspn(start, "?#");
 	for (const char *p = start; p < end; p++)
@@ -143,7 +144,9 @@ int output_begin(struct output *out, const struct url *u, const char *extension)
 		char suffix[8] = "", tmp[OUTPUT_MAX + 5];
 		if (i)
 			snprintf(suffix, sizeof(suffix), "-%d", i);
-		snprintf(out->path, sizeof(out->path), DOWNLOADS "/%s%s%s", base, suffix, ext);
+		if (snprintf(out->path, sizeof(out->path), "%s/%s%s%s", folder, base, suffix, ext) >=
+		        (int)sizeof(out->path))
+			return -ENAMETOOLONG;
 		snprintf(tmp, sizeof(tmp), "%s.tmp", out->path);
 		struct stat st;
 		if (!stat(out->path, &st))

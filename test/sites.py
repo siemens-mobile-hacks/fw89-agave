@@ -23,6 +23,7 @@ def swatch():
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PAGES = {
+    "/queue": '<a href="/range.bin">Range</a><p><a href="/restart.bin">Restart</a><p><a href="/plain">Browse</a>',
     "/progress": '<a href="/manual.pdf">Manual</a><p><a href="/stream.bin">Stream</a>',
     "/gallery": """<h1>Agave files</h1><img src="/mark.png" alt="Swatch">
         <p><a href="/sample.bin">Download sample</a></p>
@@ -79,6 +80,28 @@ class Site(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_GET(self):
+        if self.path == "/" and os.getenv("AGAVE_QUEUE"):
+            self.path = "/queue"
+        if self.path in ("/range.bin", "/restart.bin"):
+            body = bytes(range(251)) * 64
+            offset = 0
+            if self.headers.get("Range") and self.path == "/range.bin":
+                assert self.headers.get("If-Range") == '"edition-1"'
+                offset = int(self.headers["Range"][6:-1])
+                assert 0 < offset < len(body)
+            self.send_response(206 if offset else 200)
+            if offset:
+                self.send_header("Content-Range", f"bytes {offset}-{len(body)-1}/{len(body)}")
+            self.send_header("ETag", '"edition-1"')
+            self.send_header("Content-Length", str(len(body) - offset))
+            self.end_headers()
+            try:
+                for pos in range(offset, len(body), 512):
+                    self.wfile.write(body[pos:pos + 512])
+                    time.sleep(.65 if not self.headers.get("Range") else .1)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
         if self.path == "/" and os.getenv("AGAVE_PROGRESS"):
             self.path = "/progress"
         if self.path in ("/manual.pdf", "/stream.bin"):

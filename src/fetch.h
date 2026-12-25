@@ -33,14 +33,21 @@ enum fetch_state {
 };
 
 struct fetch_progress {
-	char filename[OUTPUT_MAX]; /* actual destination basename, including collision suffix */
-	uint8_t state;             /* enum fetch_state */
-	uint32_t bytes;            /* body bytes so far */
-	uint32_t total;            /* Content-Length, 0 for none or chunked */
+	char filename[96]; /* actual destination basename, including collision suffix */
+	uint8_t state;     /* enum fetch_state */
+	uint32_t bytes;    /* body bytes so far */
+	uint32_t total;    /* Content-Length, 0 for none or chunked */
 	bool finished;
 };
 
+// The UI only accesses this file state after joining the fetch thread.
+struct file_request {
+	struct output out;
+	char folder[OUTPUT_MAX], validator[128];
+	uint32_t offset, total;
+};
 struct fetch_result {
+	char range[64], validator[128];
 	char cookies[4][COOKIE_MAX];
 	unsigned cookie_count;
 	int status;      /* the HTTP status code, 0 when the answer wasn't HTTP */
@@ -75,7 +82,7 @@ typedef struct fetch fetch;
 /* Starts the request of u on a thread. prio > 0 sets the thread's priority (SCHED_FIFO). NULL with
  *err set on failure. */
 fetch *fetch_start(const struct url *u, const char *post, const char *cookies, enum fetch_mode mode,
-        int prio, int *err);
+        struct file_request *file, int prio, int *err);
 void fetch_get(fetch *f, struct fetch_progress *out);
 /* Asks the thread to stop at its next socket call. */
 void fetch_cancel(fetch *f);

@@ -65,7 +65,9 @@ static void *send_big(void *arg) {
 	return NULL;
 }
 static int transfer(const char *bytes, bool chunked, bool cancel) {
-	struct fetch f = {.lock = PTHREAD_MUTEX_INITIALIZER, .save = true, .cancel = cancel};
+	struct file_request file = {.folder = DOWNLOADS};
+	struct fetch f = {
+	        .file = &file, .lock = PTHREAD_MUTEX_INITIALIZER, .save = true, .cancel = cancel};
 	assert(!url_parse(&f.url, "https://example.org/../test.bin?name=bad"));
 	f.res.chunked = chunked;
 	f.res.has_length = !chunked;
@@ -87,6 +89,7 @@ static int transfer(const char *bytes, bool chunked, bool cancel) {
 		assert(f.p.bytes == (chunked ? 5 : 512 * 1024));
 		assert(!strcmp(f.p.filename, chunked ? "test-1.bin" : "test.bin"));
 	}
+	reset_file(&file);
 	close(pair[0]);
 	if (!bytes)
 		pthread_join(thread, NULL);
@@ -94,9 +97,51 @@ static int transfer(const char *bytes, bool chunked, bool cancel) {
 	assert(access("pending", F_OK) < 0);
 	return result;
 }
+// Simulate a connection loss, then supply a suffix or an ignored Range.
+static void resume_test(bool restart) {
+	struct file_request file = {.folder = "downloads"};
+	struct fetch f = {.file = &file, .lock = PTHREAD_MUTEX_INITIALIZER, .save = true};
+	assert(!url_parse(&f.url, restart ? "http://host/restart.bin" : "http://host/resume.bin"));
+	char headers[] = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nETag: \"v1\"\r\n\r\n";
+	parse_headers(&f.res, headers, strlen(headers));
+	int pair[2];
+	assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+	close(pair[1]);
+	uint32_t last = now_ms();
+	char buf[32] = "abc";
+	assert(stream_file(&f, pair[0], buf, sizeof(buf), 3, &last) == -EIO);
+	assert(file.offset == 3 && file.total == 6 && file.out.file &&
+	        !strcmp(file.validator, "\"v1\""));
+	struct fetch_result invalid = {
+	        .status = 206, .has_length = true, .content_length = 3, .range = "bytes 2-5/6"};
+	assert(!valid_suffix(&file, &invalid));
+	strcpy(invalid.range, "bytes 3-6/7");
+	assert(!valid_suffix(&file, &invalid));
+	strcpy(invalid.range, "bytes 3-5/6");
+	strcpy(invalid.validator, "\"v2\"");
+	assert(!valid_suffix(&file, &invalid));
+	if (!restart) {
+		f.res = (struct fetch_result){0};
+		char part[] = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes "
+		              "3-5/6\r\nContent-Length: 3\r\nETag: \"v1\"\r\n\r\n";
+		parse_headers(&f.res, part, strlen(part));
+	}
+	strcpy(buf, restart ? "uvwxyz" : "def");
+	assert(!stream_file(&f, pair[0], buf, sizeof(buf), strlen(buf), &last));
+	assert(f.res.len == 6 && f.p.bytes == 6 && f.p.total == 6);
+	FILE *in = fopen(f.res.saved, "rb");
+	assert(in && fread(buf, 1, sizeof(buf), in) == 6 &&
+	        !memcmp(buf, restart ? "uvwxyz" : "abcdef", 6));
+	fclose(in);
+	close(pair[0]);
+	pthread_mutex_destroy(&f.lock);
+}
+
 int main(void) {
 	char dir[] = "transfer-XXXXXX";
 	assert(mkdtemp(dir) && !chdir(dir));
+	resume_test(false);
+	resume_test(true);
 	assert(!transfer(NULL, false, false));
 	assert(!transfer("3;id=x\r\nabc\r\n2\r\nde\r\n0\r\nX: yes\r\n\r\n", true, false));
 	FILE *in = fopen("downloads/test.bin", "rb");
@@ -135,6 +180,8 @@ int main(void) {
 	assert(!toggle_mark(&lib, "https://example.org/") && !lib.marks.count);
 	remove("agave.history");
 	remove("agave.bookmarks");
+	remove("downloads/restart.bin");
+	remove("downloads/resume.bin");
 	remove("downloads/test.bin");
 	remove("downloads/test-1.bin");
 	assert(!rmdir("downloads") && !chdir("..") && !rmdir(dir));
