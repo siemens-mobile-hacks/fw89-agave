@@ -55,3 +55,39 @@ hook("../webview/ScrollViewMC.cpp",
             context->clip(documentDirtyRect);
         }
     }''')
+
+# Preserve WebCore's destination in the internal request so image permission
+# cannot authorize script, stylesheet or fetch requests. This header stays local.
+hook("loader/loader.cpp", "request.setHTTPAccept(req->cachedResource()->accept());",
+     "// FW89 image destination",
+     '''        if (req->cachedResource()->isImage())
+            request.setHTTPAccept("image/*");''')
+
+# Skip an idle JS tick without layout or painting. Use the same readiness
+# test as eventDispatch, including its strict deadline check.
+hook("platform/picasso/SharedTimerPS.cpp", "static bool timer_enable = false;",
+     "// FW89 timer readiness",
+     '''extern "C" bool ag_timer_due() {
+    return timer_enable && currentTime() > timeout;
+}''')
+
+# Resolve lazy images when the element enters the document, including nodes
+# parsed after blocking stylesheets and nodes created by page scripts.
+hook("html/HTMLImageElement.cpp", "HTMLElement::insertedIntoDocument();",
+     "// FW89 lazy image fallback",
+     '''    String src = getAttribute(srcAttr).domString().stripWhiteSpace();
+        if (!src.isEmpty() && !src.startsWith("data:"))
+            return;
+        String url = getAttribute("data-src").domString().stripWhiteSpace();
+        if (url.isEmpty()) {
+            url = getAttribute("srcset").domString().stripWhiteSpace();
+            if (url.isEmpty())
+                url = getAttribute("data-srcset").domString().stripWhiteSpace();
+            unsigned end = 0;
+            while (end < url.length() && url[end] > ' ' && url[end] != ',')
+                end++;
+            url = url.left(end);
+        }
+        if (!url.isEmpty() && !url.startsWith("data:")) {
+            setAttribute(srcAttr, url);
+        }''')

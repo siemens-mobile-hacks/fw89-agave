@@ -23,6 +23,11 @@ def swatch():
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PAGES = {
+    "/inline": """<link rel="stylesheet" href="/colors.css">
+        <div id="badge">Default CSS</div>
+        <img data-src="http://10.0.2.2:8893/mark.png"><br>
+        <img srcset="/mark.png 36w, /missing.png 120w"><br>
+        <a href="/one">Link</a><script src="/blocked.js"></script>""",
     "/one": ('<a href="/alpha">Alpha</a><br><a href="/beta">Beta</a>'
              + '<p>Plain text between links.</p>' * 9
              + '<a href="/beta"> <picture><source srcset="/none" type="image/avif">'
@@ -89,6 +94,32 @@ class Site(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_GET(self):
+        if self.path == "/" and os.getenv("AGAVE_INLINE"):
+            self.path = "/inline"
+        if os.getenv("AGAVE_LOADING"):
+            if self.path == "/disconnect":
+                self.close_connection = True
+                return
+            if self.path in ("/", "/stream"):
+                chunked = self.path == "/stream"
+                html = b'<a href="/disconnect">Lost connection</a><br><a href="/manual.pdf">Manual</a><br><a href="/stream.bin">Stream</a>' if chunked else b'<a href="/stream">Stream page</a><br><a href="/manual.pdf">File</a>'
+                data = html.ljust(8192)
+                time.sleep(2)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                if chunked:
+                    self.send_header("Transfer-Encoding", "chunked")
+                else:
+                    self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                for i in range(0, len(data), 512):
+                    part = data[i:i + 512]
+                    self.wfile.write(b"200\r\n" + part + b"\r\n" if chunked else part)
+                    self.wfile.flush()
+                    time.sleep(.4)
+                if chunked:
+                    self.wfile.write(b"0\r\n\r\n")
+                return
         if self.path == "/" and os.getenv("AGAVE_SCROLL"):
             self.path = "/scroll"
         if self.path == "/" and os.getenv("AGAVE_QUEUE"):
@@ -187,4 +218,8 @@ class Site(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if os.getenv("AGAVE_INLINE"):
+        from threading import Thread
+        cdn = ThreadingHTTPServer(("127.0.0.1", 8893), Site)
+        Thread(target=cdn.serve_forever, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", 8891), Site).serve_forever()

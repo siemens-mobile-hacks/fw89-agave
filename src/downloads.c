@@ -261,32 +261,33 @@ static void update(struct downloads *d, fw89_screen *s) {
 	}
 	fw89_el_set_text(s, d->file, name(j));
 	fw89_el_set_text(s, d->phase, label);
-	fw89_el_set_value(s, d->bar, percent(j));
-	fw89_el_set_hidden(s, d->bar, !p->total || j->state == CANCELLED);
+	fw89_el_set_hidden(s, d->bar.id, (!active && !p->total) || j->state == CANCELLED);
+	if (active || p->total)
+		meter_update(s, &d->bar, p->bytes, p->total);
 	fw89_el_set_text(s, d->amount, j->state == CANCELLED ? "" : amount);
 	fw89_el_set_text(s, d->rate, speed);
 	fw89_el_set_text(s, d->eta, active ? eta : j->file.folder);
 }
 static void detail_build(fw89_screen *s) {
 	struct downloads *u = fw89_screen_ctx(s);
-	fw89_screen_style(s, 0);
+	fw89_screen_style(s, FW89_SCREEN_NO_PAD);
 	fw89_title(s, "Download");
 	bool large = fw89_ui_size(FW89_SIZE_SCREEN_H) >= 300;
 	fw89_panel(s, FW89_GAP_0);
-	fw89_el box = fw89_el_box(
-	        s, FW89_EL_ROOT, FW89_EL_FILL | FW89_EL_CENTER, large ? FW89_GAP_M : FW89_GAP_XS);
+	fw89_el box = fw89_el_box(s, FW89_EL_ROOT, FW89_EL_GROW | FW89_EL_FILL | FW89_EL_CENTER,
+	        large ? FW89_GAP_M : FW89_GAP_XS);
 	if (large)
 		fw89_el_icon(s, box, 0, FW89_ICON_FOLDER_OPEN, FW89_ICONSIZE_HERO, FW89_C_ACCENT);
 	u->file = fw89_el_text(
 	        s, box, FW89_EL_CENTER | FW89_EL_DATA, FW89_TEXT_BODY_STRONG, FW89_C_TEXT, "Downloads");
 	u->phase = fw89_el_text(s, box, FW89_EL_CENTER, large ? FW89_TEXT_TITLE : FW89_TEXT_BODY_STRONG,
 	        FW89_C_ACCENT, "");
-	u->bar = fw89_el_bar(s, box, FW89_EL_FILL, 0, 0, 100);
 	u->amount = fw89_el_text(s, box, FW89_EL_CENTER, FW89_TEXT_CAPTION, FW89_C_TEXT, "");
 	u->rate = fw89_el_text(
 	        s, box, FW89_EL_CENTER | FW89_EL_DATA, FW89_TEXT_CAPTION, FW89_C_TEXT2, "");
 	u->eta = fw89_el_text(
 	        s, box, FW89_EL_CENTER | FW89_EL_DATA, FW89_TEXT_CAPTION, FW89_C_TEXT2, "");
+	meter_build(s, &u->bar);
 	detail_keys(u, s);
 	update(u, s);
 }

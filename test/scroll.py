@@ -39,38 +39,39 @@ def shot(tag):
     emu("shot", str(Path("tmp", f"{board}-{run}-{tag}.png").resolve()))
 
 
-time.sleep(4)
-step("6")
-step("kp_enter", "agave: paint .*links=4")
-time.sleep(.9)
-shot("top")
-for i in range(3):
-    assert int(step("6")[2]) == i
-shot("third")
-for i in range(8):
-    assert int(step("down")[3]) == 36 * (i + 1)
-shot("scroll")
-for i in range(8):
-    last = step("up")
-shot("back")
+if __name__ == "__main__":
+    time.sleep(4)
+    step("6")
+    step("kp_enter", "agave: paint .*links=4")
+    time.sleep(.9)
+    shot("top")
+    for i in range(3):
+        assert int(step("6")[2]) == i
+    shot("third")
+    for i in range(8):
+        assert int(step("down")[3]) == 36 * (i + 1)
+    shot("scroll")
+    for i in range(8):
+        last = step("up")
+    shot("back")
 
-assert last[2] == "0"
-assert step("down")[2] == "1"
-assert step("down")[2] == "2"
-assert step("up")[2] == "1"
-assert step("up")[2] == "0"
-step("kp_enter", "agave: paint .*links=3")
-for i in range(3):
-    link = step("6")
-    assert int(link[2]) == i
-assert int(link[3]) > 0
-shot("alt")
-for key in ["f1"] + ["down"] * 5:
-    emu("key", key + ":90")
-    time.sleep(.35)
-step("kp_enter", r"agave: image 36x12[\s\S]*?agave: paint [^\r\n]*links=3")
-for i in range(3):
-    link = step("6")
-    assert int(link[2]) == i
-assert int(link[3]) > 0
-shot("bitmap")
+    assert last[2] == "0"
+    assert step("down")[2] == "1"
+    assert step("down")[2] == "2"
+    assert step("up")[2] == "1"
+    assert step("up")[2] == "0"
+    step("kp_enter", r"agave: image 36x12")
+    for i in range(3):
+        link = step("6")
+        assert int(link[2]) == i
+    assert int(link[3]) > 0
+    shot("bitmap")
+    for key in ["f1"] + ["up"] * 2:
+        emu("key", key + ":90")
+        time.sleep(.35)
+    step("kp_enter", "agave: paint .*links=3")
+    for i in range(3):
+        link = step("6")
+        assert int(link[2]) == i
+    assert int(link[3]) > 0
+    shot("alt")

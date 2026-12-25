@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Included in ImageSourcePS.cpp inside namespace WebCore.
+extern "C" size_t page_image_pixels(void);
 extern "C" bool page_image(const char *, size_t, unsigned char *, int *, int *);
 class PhoneImage : public ImageDecoder {
 	PixelsBuffer frame;
 
   public:
 	void setData(const Vector<char> &data, bool complete) override {
-		if (!complete || data.size() > 96 * 1024 || pixelPerBytes() != 2)
+		if (!complete || data.size() > 192 * 1024 || pixelPerBytes() != 2)
 			return;
 		// Allocate before opening a firmware handle. A page-limit abort must
 		// never leave the SDK decoder or its temporary storage outstanding.
-		frame.bytes().resize(240 * 320);
+		frame.bytes().resize(page_image_pixels());
 		int w, h;
 		if (!page_image(data.data(), data.size(), frame.bytes().data(), &w, &h)) {
 			setFailed();

@@ -17,12 +17,17 @@
 #include "global.h"
 
 extern "C" int page_interrupt(void);
-extern "C" int page_resource(const char *, const char **, const char **);
-extern "C" int page_link(const char *, const char *, int, int, int, int);
+extern "C" int page_resource(const char *, const char **, const char **, bool);
+extern "C" int page_queue_image(void *, const char *);
+extern "C" int page_link(const char *, const char *, int, int, int, int, bool);
 namespace WebCore {
 // ResourceHandle::start takes one reference. Defer delivery until after the loader
 // has recorded its new handle, even when a request is declined.
 static ResourceHandleManager *manager;
+static unsigned pending;
+extern "C" bool ag_requests_pending() {
+	return pending != 0;
+}
 ResourceHandleManager::ResourceHandleManager()
     : m_downloadTimer(this, &ResourceHandleManager::downloadTimerCallback), m_runningJobs(0) {
 }
@@ -34,6 +39,7 @@ ResourceHandleManager *ResourceHandleManager::sharedInstance() {
 void ResourceHandleManager::releaseAllResourceJobs() {
 }
 void ResourceHandleManager::add(ResourceHandle *h) {
+	++pending;
 	m_resourceHandleList.append(h);
 	if (!m_downloadTimer.isActive())
 		m_downloadTimer.startOneShot(0);
@@ -48,17 +54,10 @@ static void decline(ResourceHandle *h) {
 void ResourceHandleManager::startSyncJob(ResourceHandle *h) {
 	decline(h);
 }
-void ResourceHandleManager::downloadTimerCallback(Timer<ResourceHandleManager> *) {
-	if (m_resourceHandleList.isEmpty())
-		return;
-	ResourceHandle *h = m_resourceHandleList[0];
-	m_resourceHandleList.remove(0);
+extern "C" void ag_image_done(void *handle, const char *bytes, const char *mime, int n) {
+	ResourceHandle *h = static_cast<ResourceHandle *>(handle);
 	const KURL &url = h->request().url();
-	const char *bytes = nullptr, *mime = nullptr;
 	if (!h->getInternal()->m_cancelled && h->client()) {
-		int n = h->request().httpMethod() == "GET"
-		                ? page_resource(url.url().utf8().data(), &bytes, &mime)
-		                : -1;
 		if (n < 0)
 			decline(h);
 		else {
@@ -72,6 +71,27 @@ void ResourceHandleManager::downloadTimerCallback(Timer<ResourceHandleManager> *
 		}
 	}
 	h->deref();
+}
+
+void ResourceHandleManager::downloadTimerCallback(Timer<ResourceHandleManager> *) {
+	if (m_resourceHandleList.isEmpty())
+		return;
+	ResourceHandle *h = m_resourceHandleList[0];
+	m_resourceHandleList.remove(0);
+	--pending;
+	const char *bytes = nullptr, *mime = nullptr;
+	bool queued = false;
+	int n = -1;
+	if (!h->getInternal()->m_cancelled && h->client() && h->request().httpMethod() == "GET") {
+		CString url = h->request().url().url().utf8();
+		if (h->request().httpAccept() == "image/*")
+			queued = page_queue_image(h, url.data()) == 0;
+		else
+			n = page_resource(
+			        url.data(), &bytes, &mime, h->request().httpAccept().startsWith("text/css"));
+	}
+	if (!queued)
+		ag_image_done(h, bytes, mime, n);
 	if (!m_resourceHandleList.isEmpty() && !m_downloadTimer.isActive())
 		m_downloadTimer.startOneShot(0);
 }
@@ -132,7 +152,7 @@ extern "C" void ag_image_links(MaCrossView *v) {
 			continue;
 		if (img->renderer() && img->renderer()->isImage()) {
 			auto cached = static_cast<RenderImage *>(img->renderer())->cachedImage();
-			if (cached && cached->canRender(1))
+			if (cached && (!cached->isLoaded() || cached->canRender(1)))
 				continue;
 		}
 		ExceptionCode ec = 0;
@@ -160,8 +180,8 @@ static void anchor(HTMLAnchorElement *a) {
 		if (line)
 			r = IntRect(x + line->xPos(), y + line->yPos(), line->width(), line->height());
 	}
-	if (!page_link(
-	            a->href().utf8().data(), label.utf8().data(), r.x(), r.y(), r.width(), r.height()))
+	if (!page_link(a->href().utf8().data(), label.utf8().data(), r.x(), r.y(), r.width(),
+	            r.height(), renderer->isImage()))
 		return;
 	if (line)
 		for (line = line->nextLineBox(); line; line = line->nextLineBox())

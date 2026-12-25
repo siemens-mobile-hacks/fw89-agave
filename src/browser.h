@@ -28,6 +28,7 @@ struct link {
 	int x, y, w, h, kind;
 	char *value;
 	unsigned short first, lines;
+	bool image;
 };
 struct fragment {
 	int x, y, w, h;
@@ -39,7 +40,11 @@ struct page {
 	atomic_bool stop, cancel;
 	enum command cmd;
 	int w, h, dx, dy, focus, x, y;
-	bool fit, script, resources, plain, changed, raw, loaded, shortened;
+	bool fit, script, inline_images, styles, resources, plain, changed, raw, loaded, shortened;
+	uint32_t received, total;
+	unsigned resource_no;
+	bool failed_post;
+	char error[URL_MAX + 320];
 	char requested[URL_MAX + 1], address[URL_MAX + 1], status[96], title[64];
 	uint16_t *back;
 	struct link links[MAX_LINKS];
@@ -57,6 +62,7 @@ struct page {
 	unsigned ticks;
 	char input[1025], body[FORM_MAX + 1];
 };
+bool image_ready(void);
 void verify_file(const char *path);
 int worker_start(struct page *);
 void worker_close(struct page *);

@@ -15,6 +15,9 @@
 
 extern void ag_style(MaCrossView *, const char *);
 extern int ag_links(MaCrossView *, int);
+extern bool ag_timer_due(void);
+extern bool ag_requests_pending(void);
+
 extern void ag_image_links(MaCrossView *);
 extern void ag_limit(void);
 extern void ag_activate(int, const char *, bool);
@@ -76,10 +79,18 @@ uint32_t page_ms(void) {
 int page_interrupt(void) {
 	return active->stop || active->cancel || (int32_t)(page_ms() - until) >= 0;
 }
+void progress(struct page *p, const char *label, uint32_t n, uint32_t total) {
+	pthread_mutex_lock(&p->lock);
+	snprintf(p->status, sizeof(p->status), "%s", label);
+	p->received = total && n > total ? total : n;
+	p->total = total;
+	pthread_mutex_unlock(&p->lock);
+}
 void status(struct page *p, const char *fmt, ...) {
 	va_list ap;
 	va_start(ap, fmt);
 	pthread_mutex_lock(&p->lock);
+	p->received = p->total = 0;
 	vsnprintf(p->status, sizeof(p->status), fmt, ap);
 	pthread_mutex_unlock(&p->lock);
 	va_end(ap);
@@ -104,7 +115,7 @@ void page_fragment(int x, int y, int w, int h) {
 	l->lines++;
 	p->fragments[p->fragments_used++] = (struct fragment){x, y, w, h};
 }
-int page_link(const char *url, const char *label, int x, int y, int w, int h) {
+int page_link(const char *url, const char *label, int x, int y, int w, int h, bool image) {
 	struct page *p = active;
 	struct url u;
 	if (!url || p->count >= MAX_LINKS || url_parse(&u, url) ||
@@ -114,6 +125,7 @@ int page_link(const char *url, const char *label, int x, int y, int w, int h) {
 		return 0;
 	struct link *l = &p->links[p->count];
 	*l = (struct link){strdup(url), strndup(label && *label ? label : url, 100), x, y, w, h};
+	l->image = image;
 	if (!l->url || !l->label) {
 		free(l->url);
 		free(l->label);
@@ -172,20 +184,25 @@ void page_form(const char *target, const char *method, const char *encoded) {
 	p->form_ready = true;
 	p->form_rejected = false;
 }
-static bool image_progress(void *context, unsigned progress) {
+static bool image_progress(void *context, unsigned permille) {
+	progress(active, "Decoding image", permille, 1000);
 	return !active->stop && !active->cancel;
 }
+size_t page_image_pixels(void) {
+	return active->w * active->h;
+}
 bool page_image(const char *bytes, size_t n, unsigned char *dst, int *w, int *h) {
-	if (!active->resources)
+	if (!active->inline_images)
 		return false;
 	struct fw89_picture *image = NULL;
 	struct fw89_picture_opts opts = {.max_w = active->w < 240 ? active->w - 8 : 232,
-	        .max_h = 320,
+	        .max_h = active->h,
 	        .bg = 0xffffff,
 	        .progress = image_progress};
 	if (fw89_picture_open_mem(bytes, n, &opts, &image))
 		return false;
-	bool valid = image->w && image->h && image->w <= 240 && image->h <= 320;
+	bool valid = image->w && image->h && image->w <= (unsigned)active->w &&
+	             image->h <= (unsigned)active->h;
 	if (valid) {
 		*w = image->w;
 		*h = image->h;
@@ -195,15 +212,165 @@ bool page_image(const char *bytes, size_t n, unsigned char *dst, int *w, int *h)
 	fw89_picture_close(image);
 	return valid;
 }
-// Restrict optional subrequests to a small number of same-origin style sheets
-// scripts and pictures. Never allow an implicit HTTPS downgrade or a cross-origin redirect.
-static int resource(const char *url, const char **bytes, const char **mime, int *http) {
+// Retain small, anonymous assets only for reflowing the current document.
+// Reload, navigation, site-data changes and shutdown discard them.
+struct asset {
+	char *address, *bytes;
+	char mime[48];
+	size_t len;
+};
+static struct asset assets[12];
+static unsigned asset_count, asset_bytes;
+
+static void forget_assets(void) {
+	while (asset_count) {
+		struct asset *a = &assets[--asset_count];
+		free(a->address);
+		free(a->bytes);
+	}
+	asset_bytes = 0;
+}
+
+static struct asset *lookup(const char *address, bool image) {
+	for (unsigned i = 0; i < asset_count; i++)
+		if ((!strncasecmp(assets[i].mime, "image/", 6)) == image &&
+		        !strcmp(assets[i].address, address))
+			return &assets[i];
+	return NULL;
+}
+
+static void retain(const char *address, const struct fetch_result *r) {
+	if (asset_count == 12 || r->len > 256 * 1024 - asset_bytes || !r->len || active->site_data)
+		return;
+	struct asset *a = &assets[asset_count];
+	a->address = strdup(address);
+	if (!a->address)
+		return;
+	a->bytes = malloc(r->len);
+	if (!a->bytes) {
+		free(a->address);
+		return;
+	}
+	memcpy(a->bytes, r->body, r->len);
+	strcpy(a->mime, r->content_type);
+	a->len = r->len;
+	asset_bytes += r->len;
+	asset_count++;
+}
+
+// WebCore owns the handle and its client until delivery or engine_clear().
+// Only the page worker starts and joins transfers. The UI checks readiness
+// at an idle boundary, when the worker cannot change the current request.
+extern void ag_image_done(void *, const char *, const char *, int);
+static struct {
+	void *handle;
+	struct url url;
+	char *original;
+	unsigned redirects;
+} pictures[6];
+static unsigned first_pic, num_pics;
+static fetch *transfer;
+static uint32_t started;
+static struct fetch_result pic_result;
+
+static void start_picture(void) {
+	while (first_pic < num_pics) {
+		int err;
+		transfer =
+		        fetch_start(&pictures[first_pic].url, NULL, "", RESOURCE_REQUEST, NULL, 80, &err);
+		if (transfer) {
+			started = page_ms();
+			return;
+		}
+		ag_image_done(pictures[first_pic++].handle, NULL, NULL, -1);
+	}
+}
+
+bool image_ready(void) {
+	if (!transfer)
+		return false;
+	struct fetch_progress state;
+	fetch_get(transfer, &state);
+	if (state.bytes > 192 * 1024 || state.total > 192 * 1024 || page_ms() - started > 180000)
+		fetch_cancel(transfer);
+	return state.finished;
+}
+
+static void finish_picture(void) {
+	struct fetch_result *r = &pic_result;
+	int err = fetch_finish(transfer, r);
+	transfer = NULL;
+	struct url next, *url = &pictures[first_pic].url;
+	if (!err && r->status >= 300 && r->status < 400 && *r->location && !r->location_long &&
+	        pictures[first_pic].redirects++ < 5 && !url_join(&next, url, r->location) &&
+	        (!url->https || next.https)) {
+		free(r->body);
+		r->body = NULL;
+		*url = next;
+		start_picture();
+		return;
+	}
+	bool valid = !err && r->status == 200 && r->body && !r->truncated &&
+	             !strncasecmp(r->content_type, "image/", 6) && !fetch_unpack(r) && !r->truncated &&
+	             r->len && r->len <= 192 * 1024;
+	if (valid && pictures[first_pic].original)
+		retain(pictures[first_pic].original, r);
+	void *h = pictures[first_pic++].handle;
+	ag_image_done(h, r->body, r->content_type, valid ? (int)r->len : -1);
+	free(r->body);
+	r->body = NULL;
+	start_picture();
+}
+
+int page_queue_image(void *h, const char *address) {
+	struct url url;
+	if (!active->inline_images || num_pics == 6 || !strcmp(active->address, HOME) ||
+	        url_join(&url, &active->origin, address) || (active->origin.https && !url.https))
+		return -1;
+	struct asset *a = lookup(address, true);
+	if (a) {
+		ag_image_done(h, a->bytes, a->mime, a->len);
+		return 0;
+	}
+	pictures[num_pics].original = strdup(address);
+	pictures[num_pics].url = url;
+	pictures[num_pics].redirects = 0;
+	pictures[num_pics++].handle = h;
+	if (!transfer)
+		start_picture();
+	return 0;
+}
+
+static void discard_pictures(void) {
+	if (transfer) {
+		fetch_cancel(transfer);
+		fetch_finish(transfer, &pic_result);
+		transfer = NULL;
+	}
+	free(pic_result.body);
+	pic_result.body = NULL;
+	while (num_pics)
+		free(pictures[--num_pics].original);
+	first_pic = 0;
+}
+
+static int resource(const char *url, const char **bytes, const char **mime, int *http, bool style) {
 	struct page *p = active;
 	struct url u;
-	if (!p->resources || remaining <= 0 || resource_time >= 30000 || !url ||
-	        url_join(&u, &p->origin, url) || !strcmp(p->address, HOME))
+	if (!(style ? p->styles : p->resources && p->script) || remaining <= 0 ||
+	        resource_time >= 30000 || !url || url_join(&u, &p->origin, url) ||
+	        !strcmp(p->address, HOME))
 		return -1;
+	if (style) {
+		struct asset *a = lookup(url, false);
+		if (a) {
+			*mime = "text/css";
+			*bytes = a->bytes;
+			return a->len;
+		}
+	}
 	remaining--;
+	p->resource_no = 6 - remaining;
 	struct fetch_result r = {0};
 	uint32_t before = page_ms();
 	status(p, "Loading resource");
@@ -211,7 +378,8 @@ static int resource(const char *url, const char **bytes, const char **mime, int 
 	uint32_t elapsed = page_ms() - before;
 	until += elapsed;
 	resource_time += elapsed;
-	if (err || (!http && r.status != 200) || !r.body || r.truncated || r.shortened ||
+	if ((style && strncasecmp(r.content_type, "text/css", 8)) || err ||
+	        (!http && r.status != 200) || !r.body || r.truncated || r.shortened ||
 	        r.len > 96 * 1024) {
 		free(r.body);
 		return -1;
@@ -223,32 +391,27 @@ static int resource(const char *url, const char **bytes, const char **mime, int 
 	else if (p->script && (!strncasecmp(r.content_type, "application/javascript", 22) ||
 	                              !strncasecmp(r.content_type, "text/javascript", 15)))
 		*mime = "text/javascript";
-	else if (!strncasecmp(r.content_type, "image/png", 9))
-		*mime = "image/png";
-	else if (!strncasecmp(r.content_type, "image/jpeg", 10))
-		*mime = "image/jpeg";
-	else if (!strncasecmp(r.content_type, "image/gif", 9))
-		*mime = "image/gif";
-	else if (!strncasecmp(r.content_type, "image/webp", 10))
-		*mime = "image/webp";
 	else {
 		free(r.body);
 		return -1;
 	}
+	if (style)
+		retain(url, &r);
 	free(p->sub);
 	p->sub = r.body;
 	*bytes = r.body;
 	return r.len;
 }
-int page_resource(const char *url, const char **bytes, const char **mime) {
-	return resource(url, bytes, mime, NULL);
+int page_resource(const char *url, const char **bytes, const char **mime, bool style) {
+	return resource(url, bytes, mime, NULL, style);
 }
 int page_fetch(const char *url, const char **bytes, int *http) {
 	if (!active->script)
 		return -1;
-	return resource(url, bytes, NULL, http);
+	return resource(url, bytes, NULL, http, false);
 }
 static void clear_view(struct page *p) {
+	discard_pictures();
 	engine_clear();
 	view = NULL;
 	forget_links(p);
@@ -273,7 +436,7 @@ static void reader(struct page *p, const char *reason) {
 	}
 	if (links) {
 		for (unsigned i = 0; i < links->count; i++)
-			page_link(links->link[i].url, NULL, 0, 0, 0, 0);
+			page_link(links->link[i].url, NULL, 0, 0, 0, 0, false);
 		free(links);
 	}
 	if (!p->text || !*p->text) {
@@ -361,6 +524,54 @@ static void save_file(struct page *p) {
 	}
 }
 
+static bool failure(struct page *p, const char *reason) {
+	if (!p->cancel) {
+		p->failed_post = p->post;
+		snprintf(p->error, sizeof(p->error), "%s\n\n%s%s%s%s%s", reason,
+		        *p->status ? "Last step: " : "", p->status, *p->status ? "\n\n" : "",
+		        p->post ? "Check whether the form arrived before sending it again.\n\n" : "",
+		        p->requested);
+	}
+	return false;
+}
+
+static bool network_failure(struct page *p, const struct fetch_result *r, int err) {
+	if (r->tls_error)
+		return failure(p, *r->tls_text ? r->tls_text : "Could not establish a secure connection.");
+	switch (err) {
+		case 0:
+			return failure(p, "The server closed the connection without sending a page.");
+		case -ENOTCONN:
+		case -ECONNRESET:
+		case -EPIPE:
+			return failure(p, "Disconnected. The connection closed before the page finished "
+			                  "loading. Check your signal and try again.");
+		case -EPERM:
+			return failure(p, "Blocked an unsafe redirect.");
+		case -ELOOP:
+			return failure(p, "Too many redirects.");
+		case -ENOENT:
+			return failure(p, "Could not find the host address.");
+		case -ETIMEDOUT:
+			return failure(p, "The connection timed out.");
+		case -ENOMEM:
+			return failure(p, "Not enough memory to load the page.");
+		case -ECONNREFUSED:
+			return failure(p, "The server refused the connection.");
+		case -ENETUNREACH:
+			return failure(p, "The network is unreachable.");
+		case -ENOTSUP:
+			return failure(p, "Unsupported response encoding.");
+		case -EIO:
+			return failure(p, "The response was incomplete or invalid.");
+		default: {
+			char reason[80];
+			snprintf(reason, sizeof(reason), "Could not load the page (error %d).", err);
+			return failure(p, reason);
+		}
+	}
+}
+
 static bool get_page(struct page *p) {
 	struct url u;
 	char address[URL_MAX + 1];
@@ -372,8 +583,7 @@ static bool get_page(struct page *p) {
 		r.len = strlen(home);
 	} else {
 		if (url_parse(&u, address)) {
-			status(p, "Invalid address");
-			return false;
+			return failure(p, "Invalid page address.");
 		}
 		int err = download(p, &u, &r, 0);
 		if (!err && r.offer) {
@@ -382,45 +592,38 @@ static bool get_page(struct page *p) {
 			return false;
 		}
 		if (!err && !r.len && r.status) {
-			status(p, "HTTP %d: empty reply", r.status);
-			printf("agave: failed empty status=%d\n", r.status);
+			char reason[64];
+			snprintf(reason, sizeof(reason), "HTTP %d. The server returned an empty page.",
+			        r.status);
 			free(r.body);
-			return false;
+			return failure(p, reason);
 		}
 		if (err || !r.body || !r.len) {
 			printf("agave: failed err=%d tls=%d status=%d\n", err, r.tls_error, r.status);
-			status(p, "%s",
-			        p->cancel           ? "Cancelled"
-			        : r.tls_error       ? "TLS failed"
-			        : err == -EPERM     ? "Unsafe redirect"
-			        : err == -ETIMEDOUT ? "Timed out"
-			        : err == -ENOTCONN  ? "Disconnected"
-			        : !err && !r.status ? "No server reply"
-			                            : "Load failed");
 			free(r.body);
-			return false;
+			return network_failure(p, &r, err);
 		}
 		if (!strncasecmp(r.content_type, "image/", 6)) {
 			if (!direct_image(p, &r)) {
 				free(r.body);
-				status(p, "Image unavailable");
-				return false;
+				return failure(p, "Could not decode the image.");
 			}
 		} else if (*r.content_type && strncasecmp(r.content_type, "text/", 5) &&
 		           strncasecmp(r.content_type, "application/xhtml+xml", 21)) {
 			free(r.body);
-			status(p, "Use Download link");
+
 			printf("agave: failed unsupported status=%d\n", r.status);
-			return false;
+			return failure(p, "Unsupported format. Use Download link to save the file.");
 		}
 		url_text(&u, address, sizeof(address));
 	}
 	if (!r.body) {
-		status(p, "Out of memory");
-		return false;
+		return failure(p, "Insufficient memory.");
 	}
 	p->raw = *r.content_type && strncasecmp(r.content_type, "text/html", 9) &&
 	         strncasecmp(r.content_type, "application/xhtml+xml", 21);
+	status(p, "Reading document");
+	forget_assets();
 	p->loaded = true;
 	p->picture = !strncasecmp(r.content_type, "image/", 6);
 	p->partial = r.truncated || r.shortened;
@@ -448,7 +651,7 @@ static int bound(int n, int max) {
 	return n <= 0 || max <= 0 ? 0 : n > max ? max : n;
 }
 float ag_font_limit(void) {
-	return active->w < 180 ? 16.f : 20.f;
+	return active->w < 180 ? 13.f : 16.f;
 }
 
 // WebCore calls this for the outer frame only. Move clean pixels and let
@@ -476,6 +679,14 @@ static void highlight(struct page *p) {
 	if (p->focus < 0)
 		return;
 	struct link *l = &p->links[p->focus];
+	if (l->image && l->w > 4 && l->h > 4) {
+		// Keep the picture in its original colours while focused.
+		invert(p, l->x, l->y, l->w, 2);
+		invert(p, l->x, l->y + l->h - 2, l->w, 2);
+		invert(p, l->x, l->y + 2, 2, l->h - 4);
+		invert(p, l->x + l->w - 2, l->y + 2, 2, l->h - 4);
+		return;
+	}
 	invert(p, l->x, l->y, l->w, l->h);
 	for (unsigned i = 0; i < l->lines; i++) {
 		struct fragment *f = &p->fragments[l->first + i];
@@ -612,6 +823,8 @@ static void handle(struct page *p) {
 		save_file(p);
 		return;
 	}
+	if (p->cmd == CLEAR || p->site_data)
+		forget_assets();
 	if (p->cmd == CLEAR) {
 		if (!sites_clear()) {
 			status(p, "Could not clear data");
@@ -640,6 +853,8 @@ static void handle(struct page *p) {
 	until = page_ms() + 2500;
 	if (view && (p->cmd == ACTIVATE || p->cmd == TICK)) {
 		int index = p->focus;
+		int old_y = index >= 0 ? p->links[index].y : 0;
+		bool received = false;
 		if (p->cmd == ACTIVATE) {
 			index = p->dx;
 			if (index < 0 || index >= p->count || !p->links[index].kind)
@@ -651,7 +866,18 @@ static void handle(struct page *p) {
 			p->submitting = false;
 			memset(p->input, 0, sizeof(p->input));
 		} else {
-			p->ticks--;
+			if (p->ticks)
+				p->ticks--;
+			if (image_ready()) {
+				received = true;
+				finish_picture();
+				if (p->fit)
+					ag_image_links(view);
+			}
+			if (!received && !ag_timer_due()) {
+				status(p, "%s", index >= 0 ? p->links[index].label : p->title);
+				return;
+			}
 			until = page_ms() + 250;
 		}
 		macross_event_dispatch();
@@ -668,6 +894,8 @@ static void handle(struct page *p) {
 			forget_links(p);
 			ag_links(view, p->fit ? p->h : 0);
 			p->focus = index < p->count ? index : -1;
+			if (received && p->focus >= 0 && p->y > 0)
+				p->y += p->links[index].y - old_y;
 			paint(p);
 			if (p->form_rejected) {
 				status(p, "Form blocked");
@@ -694,7 +922,7 @@ static void handle(struct page *p) {
 			reader(p, p->plain ? "Text view" : "Text: large page");
 			return;
 		}
-		status(p, "Rendering");
+		status(p, "Starting renderer");
 		engine_begin();
 		if (macross_initialize(PIXEL_FORMAT_RGB16, p->w, p->h))
 			ag_abort();
@@ -702,12 +930,12 @@ static void handle(struct page *p) {
 		MC_CONFIG cfg = {0};
 		macross_get_config(&cfg);
 		cfg.enable_javascript = p->script;
-		cfg.autoload_images = p->resources;
+		cfg.autoload_images = p->inline_images;
 		cfg.enable_cookies = 0;
 		cfg.enable_plugin = 0;
 		cfg.block_popup = 1;
 		cfg.scrollbar_width = 6;
-		cfg.fontsize = p->w < 180 ? 12 : 15;
+		cfg.fontsize = p->w < 180 ? 11 : 14;
 		cfg.fixed_fontsize = cfg.fontsize;
 		macross_set_config(&cfg);
 		view = macross_view_create((void *)p->back, p->w, p->h, p->w * 2, NULL);
@@ -721,23 +949,39 @@ static void handle(struct page *p) {
 			simple = ag_malloc(p->len + 1);
 			compact_html(simple, p->html, p->len);
 		}
+		status(p, "Parsing HTML");
 		if (macross_view_load_html(view, simple ? simple : p->html,
 		            !strcmp(p->address, HOME) ? "https://example.com/" : p->address))
 			ag_abort();
 		ag_free(simple); // WebView has copied the document into SharedBuffer.
+
+		status(p, p->script ? "Processing scripts" : "Processing page");
 		for (int i = 0; i < 24; i++) {
 			if (p->cancel || p->stop)
 				ag_abort();
 			usleep(10000);
 			macross_event_dispatch();
+			if (i >= 2 && !ag_requests_pending())
+				break;
 		}
 		if (p->fit && strcmp(p->address, HOME)) {
+			status(p, "Fitting page width");
 			macross_view_set_rendering_mode(view, MC_RENDERING_SMARTFIT, p->w - 6);
 			ag_style(view, fit_css);
 			ag_image_links(view);
+		} else if (!p->fit && p->inline_images) {
+			char css[144];
+			snprintf(css, sizeof(css),
+			        "img{max-height:%dpx!important;min-height:0!important;height:auto!important;"
+			        "width:auto!important}",
+			        p->h);
+			ag_style(view, css);
 		}
+		status(p, "Laying out page");
 		macross_view_reflow(view);
+		status(p, "Finding links");
 		p->y = ag_links(view, p->fit ? p->h : 0);
+		status(p, "Drawing page");
 		p->ticks = p->script && strcmp(p->address, HOME) ? 30 : 0;
 	}
 	if (view)
@@ -763,6 +1007,7 @@ static void *worker(void *arg) {
 	}
 	pthread_mutex_unlock(&p->lock);
 	clear_view(p);
+	forget_assets();
 	sites_session_end();
 	free(p->html);
 	free(p->back);

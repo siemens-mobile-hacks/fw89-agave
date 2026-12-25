@@ -53,7 +53,7 @@ def saved(data, suffix):
 
 
 def menu(i, pattern, shot=None):
-    keys = "up " * (20 - i) if i > 9 else "down " * i
+    keys = "up " * (22 - i) if i > 9 else "down " * i
     step("f1 " + keys + "kp_enter", pattern, shot)
 
 
@@ -69,7 +69,7 @@ if os.getenv("AGAVE_QUEUE"):
     step("f1", "agave: download started total=16064", "active")
     step("f2", "ui: shown agave/page")
     step("6", "agave: paint .*links=3", "browsing")
-    menu(19, "ui: shown agave/downloads", "manager")
+    menu(21, "ui: shown agave/downloads", "manager")
     step("kp_enter", "ui: shown agave/transfer")
     paused = step("f1 kp_enter", r"agave: download Paused offset=([1-9][0-9]*)", "paused")
     step("f1 kp_enter", f"agave: resumed at {paused[1]} of 16064", "resumed")
@@ -90,7 +90,7 @@ if os.getenv("AGAVE_QUEUE"):
     step("f2", "ui: shown agave/page")
     step("6", "agave: paint .*links=3")
     step("kp_enter", "agave: plain text", "concurrent")
-    menu(19, "ui: shown agave/downloads", "queue")
+    menu(21, "ui: shown agave/downloads", "queue")
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         with serial.open("rb") as stream:

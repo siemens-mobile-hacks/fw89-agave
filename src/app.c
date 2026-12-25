@@ -26,7 +26,10 @@ struct ui {
 	fw89_screen *screen;
 	fw89_el image;
 	fw89_timer *fast;
-	bool moving;
+	bool moving, loading, failed;
+	struct meter meter;
+	fw89_el stage;
+	char step[96];
 	struct page *p;
 	struct downloads manager;
 	bool busy, reading, ticking, paused, overlay, deferred;
@@ -54,10 +57,31 @@ static void build(fw89_screen *s) {
 	struct page *p = u->p;
 	u->overlay = false;
 	fw89_screen_style(s, FW89_SCREEN_NO_PAD);
-	fw89_title_data(s, u->caption);
+	if (u->failed) {
+		fw89_title(s, "Page load failed");
+		fw89_textview(s, p->error);
+		fw89_softkeys(s, p->failed_post ? NULL : "Retry", 0, "Back");
+		return;
+	}
+	fw89_title_data(s, u->loading ? "Agave" : u->caption);
 	if (!p->w)
 		fw89_panel_area(s, &p->w, &p->h);
-	if (u->reading)
+	if (u->loading) {
+		fw89_el root = fw89_panel(s, FW89_GAP_0);
+		int h = p->h - fw89_text_line(FW89_TEXT_CAPTION) - 2 - METER_HEIGHT;
+		if (*u->current && !u->reading)
+			fw89_el_image(s, root, 0, u->pixels, p->w, h, p->w);
+		else {
+			fw89_el box = fw89_el_box(s, root, FW89_EL_FILL | FW89_EL_GROW, FW89_GAP_0);
+			fw89_el text = fw89_el_text(s, box, FW89_EL_WRAP, FW89_TEXT_BODY, FW89_C_TEXT,
+			        u->reading ? u->chunk : "Agave");
+			fw89_el_set_lines(s, text, h / fw89_text_line(FW89_TEXT_BODY) - 1);
+		}
+		u->stage = fw89_el_text(
+		        s, root, FW89_EL_CENTER | FW89_EL_COMPACT, FW89_TEXT_CAPTION, FW89_C_TEXT, u->step);
+		meter_build(s, &u->meter);
+		meter_update(s, &u->meter, 0, 0);
+	} else if (u->reading)
 		fw89_textview(s, u->chunk);
 	else if (u->pixels)
 		u->image = fw89_el_image(s, fw89_panel(s, FW89_GAP_0), 0, u->pixels, p->w, p->h, p->w);
@@ -98,7 +122,9 @@ static void submit(struct ui *u, enum command cmd, int dx, int dy) {
 	p->offer = false;
 	p->loaded = false;
 	p->cancel = false;
-	p->status[0] = 0;
+	p->status[0] = p->error[0] = 0;
+	p->received = p->total = 0;
+	u->failed = false;
 	u->busy = true;
 	u->ticking = cmd == TICK;
 	u->idle = 0;
@@ -106,11 +132,13 @@ static void submit(struct ui *u, enum command cmd, int dx, int dy) {
 	pthread_mutex_unlock(&p->lock);
 	if (u->moving && !u->fast)
 		u->fast = fw89_timer_start(u->app, 20, true, poll_page, u);
-	if (cmd == OPEN || cmd == RENDER || cmd == SAVE_PAGE) {
-		snprintf(u->caption, sizeof(u->caption), "%s",
-		        cmd == OPEN     ? "Opening"
-		        : cmd == RENDER ? "Reflowing"
-		                        : "Saving");
+	u->loading =
+	        cmd == OPEN || cmd == RENDER || cmd == SAVE_PAGE || cmd == ACTIVATE || cmd == CLEAR;
+	if (u->loading) {
+		strcpy(u->step, cmd == OPEN        ? "Opening page"
+		                : cmd == SAVE_PAGE ? "Saving page"
+		                : cmd == ACTIVATE  ? "Updating form"
+		                                   : "Preparing layout");
 		fw89_screen_rebuild(u->screen);
 	}
 }
@@ -142,13 +170,31 @@ static void poll_page(void *ctx) {
 	downloads_poll(&u->manager);
 	struct page *p = u->p;
 	if (!u->busy) {
-		if (!u->paused && !u->overlay && !u->manager.list && !u->manager.detail && !u->reading &&
-		        p->ticks && ++u->idle >= 10)
+		if (!u->failed && !u->paused && !u->overlay && !u->manager.list && !u->manager.detail &&
+		        !u->reading && (image_ready() || (p->ticks && ++u->idle >= 10)))
 			submit(u, TICK, 0, 0);
 		return;
 	}
 	pthread_mutex_lock(&p->lock);
 	bool done = p->changed;
+	if (u->loading && !done) {
+		uint32_t n = p->received, total = p->total;
+		if (p->cancel) {
+			strcpy(u->step, "Stopping...");
+			n = total = 0;
+		} else if (total)
+			snprintf(u->step, sizeof(u->step), "%.48s  %u%%", p->status,
+			        (unsigned)((uint64_t)n * 100 / total));
+		else if (n)
+			snprintf(u->step, sizeof(u->step), "%.48s  %u %s", p->status,
+			        (unsigned)(n < 1024 ? n : n / 1024), n < 1024 ? "B" : "KiB");
+		else if (*p->status)
+			strcpy(u->step, p->status);
+		pthread_mutex_unlock(&p->lock);
+		fw89_el_set_text(u->screen, u->stage, u->step);
+		meter_update(u->screen, &u->meter, n, total);
+		return;
+	}
 	bool refresh = done || (*p->status && strcmp(p->status, u->caption));
 	if ((u->moving || u->ticking) && !done)
 		refresh = false;
@@ -156,17 +202,20 @@ static void poll_page(void *ctx) {
 	        !memcmp(u->pixels, p->back, p->w * p->h * 2))
 		refresh = false;
 	bool pixels_only = done && u->moving && !p->text && !strcmp(p->status, u->caption);
-	if (refresh)
+	if (refresh && !(done && *p->error) && !(u->loading && p->cancel && !p->loaded))
 		snprintf(u->caption, sizeof(u->caption), "%s", p->status);
 	if (done) {
-		u->busy = false;
+		u->busy = u->loading = false;
+		u->failed = *p->error && !p->cancel;
 		u->moving = false;
 		u->ticking = false;
-		u->reading = p->text != NULL;
-		if (u->reading)
-			chunk(u, 0);
-		else
-			memcpy(u->pixels, p->back, p->w * p->h * 2);
+		if (!u->failed) {
+			u->reading = p->text != NULL;
+			if (u->reading)
+				chunk(u, 0);
+			else
+				memcpy(u->pixels, p->back, p->w * p->h * 2);
+		}
 		if (p->loaded) {
 			if (u->navigation == POP)
 				u->depth--;
@@ -518,6 +567,12 @@ static void option(fw89_screen *s, int i) {
 
 			return;
 		case 19:
+			p->styles = !p->styles;
+			break;
+		case 20:
+			p->inline_images = !p->inline_images;
+			break;
+		case 21:
 			downloads_show(&u->manager);
 			return;
 		case 8:
@@ -551,6 +606,19 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 		if (r == FW89_ROLE_SOFT_RIGHT)
 			p->cancel = true;
 		return r != FW89_ROLE_END && r != FW89_ROLE_APP_SWITCHER;
+	}
+	if (u->failed) {
+		if (k->type == FW89_KEY_PRESS && r == FW89_ROLE_SOFT_RIGHT) {
+			u->failed = false;
+			fw89_screen_rebuild(s);
+			return true;
+		}
+		if (k->type == FW89_KEY_PRESS && !p->failed_post &&
+		        (r == FW89_ROLE_SOFT_LEFT || r == FW89_ROLE_CENTER)) {
+			submit(u, OPEN, 0, 0);
+			return true;
+		}
+		return false; // The text view handles scrolling through long addresses.
 	}
 	if (k->type == FW89_KEY_PRESS) {
 #ifdef AGAVE_POPULAR
@@ -594,8 +662,8 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 			                                            : "Show graphics")
 			                   : "Text view",
 			        p->script ? "Disable JavaScript" : "Enable JavaScript",
-			        p->resources ? "Block resources" : "Load resources", "Reload", "Home", "Close",
-			        "Bookmarks",
+			        p->resources ? "Block JS requests" : "Allow JS requests", "Reload", "Home",
+			        "Close", "Bookmarks",
 			        collection_find(&p->library.marks, p->address) >= 0 ? "Remove bookmark"
 			                                                            : "Add bookmark",
 			        "History", "Images",
@@ -605,7 +673,8 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 			                     : "Save HTML",
 			        "Download link", "Download URL", "Clear history",
 			        p->site_data ? "Block site data" : "Allow site data", "Clear site data",
-			        "Downloads"};
+			        p->styles ? "Block stylesheets" : "Load stylesheets",
+			        p->inline_images ? "Hide page images" : "Show page images", "Downloads"};
 			u->overlay = true;
 			fw89_sheet(s, "Agave", items, sizeof(items) / sizeof(items[0]), 0, menu_option);
 			return true;
@@ -676,6 +745,7 @@ static int create(fw89_app *app) {
 	u->p = p;
 	p->fit = true;
 	p->script = true;
+	p->styles = p->inline_images = true;
 	p->focus = -1;
 	fw89_app_set_data(app, u);
 	strcpy(u->caption, "Agave");
@@ -733,5 +803,5 @@ const struct fw89_app_def agave_app = {.id = "agave",
         .pause = pause_app,
         .resume = resume_app,
         .open = launch};
-FW89_UI_APP("agave", "1.8", agave_app);
+FW89_UI_APP("agave", "1.9", agave_app);
 FW89_TITLE("Agave");

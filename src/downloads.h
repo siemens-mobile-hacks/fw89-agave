@@ -2,6 +2,7 @@
 #pragma once
 #include <fw89/fw89.h>
 #include "fetch.h"
+#include "meter.h"
 
 #define JOB_LIMIT 6
 enum job_state {
@@ -35,7 +36,8 @@ struct downloads {
 	enum job_state action_state;
 	fetch *request;
 	struct fetch_result result;
-	fw89_el file, phase, bar, amount, rate, eta;
+	fw89_el file, phase, amount, rate, eta;
+	struct meter bar;
 };
 void downloads_pick(struct downloads *, const char *, bool);
 void downloads_show(struct downloads *);

@@ -109,6 +109,7 @@ int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t res
 	bool post = !sub && p->post;
 	bool retried = false;
 	for (int i = 0; i < 6;) {
+		// Only anonymous image requests use the separate cross-origin loader.
 		if (sub && !same_origin(&p->origin, u))
 			return -EPERM;
 		if (p->cancel || p->stop)
@@ -129,14 +130,24 @@ int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t res
 				return -ECANCELED;
 			}
 			fetch_get(f, &state);
-			if (!sub) {
-				static const char *steps[] = {
-				        "Resolving", "Connecting", "Securing", "Requesting", "Loading"};
-				if (state.bytes)
-					status(p, "Loading %lu KB", (unsigned long)(state.bytes / 1024));
-				else
-					status(p, "%s", steps[state.state]);
-			}
+			static const char *const steps[] = {"Looking up host", "Connecting", "TLS handshake",
+			        "Sending request", "Waiting for reply"};
+			char label[48];
+			bool body = state.bytes || state.total;
+			const char *step =
+			        post && state.state == FETCH_SENDING ? "Sending form" : steps[state.state];
+			if (sub)
+				snprintf(label, sizeof(label), "Resource %u%s%s", p->resource_no, body ? "" : " ",
+				        body ? "" : step);
+			else if (body)
+				strcpy(label, "Receiving page");
+			else
+				snprintf(label, sizeof(label), "%s%s",
+				        retried ? "Retry: "
+				        : i     ? "Redirect: "
+				                : "",
+				        step);
+			progress(p, label, state.bytes, state.total);
 			if (!state.finished)
 				usleep(50000);
 		} while (!state.finished);
@@ -154,8 +165,12 @@ int download(struct page *p, struct url *u, struct fetch_result *r, uint32_t res
 		if (p->site_data)
 			for (unsigned j = 0; j < r->cookie_count; j++)
 				sites_set(u, r->cookies[j]);
-		if (r->status < 300 || r->status >= 400)
+		if (r->status < 300 || r->status >= 400) {
+			if (r->gzip && !r->offer)
+				status(p, "Decompressing");
 			return r->offer ? 0 : fetch_unpack(r);
+		}
+		status(p, "Following redirect %d", i + 1);
 		struct url next;
 		if (!r->location[0] || r->location_long || url_join(&next, u, r->location) < 0)
 			return -EINVAL;
