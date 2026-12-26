@@ -53,6 +53,11 @@ if __name__ == "__main__":
     shot("scroll")
     for i in range(8):
         last = step("up")
+    # The step that first reaches a link can be shorter than 36 pixels.
+    for _ in range(2):
+        if last[2] == "0":
+            break
+        last = step("up")
     shot("back")
 
     assert last[2] == "0"
@@ -66,7 +71,7 @@ if __name__ == "__main__":
         assert int(link[2]) == i
     assert int(link[3]) > 0
     shot("bitmap")
-    for key in ["f1"] + ["up"] * 2:
+    for key in ["f1"] + ["up"] * 3:
         emu("key", key + ":90")
         time.sleep(.35)
     step("kp_enter", "agave: paint .*links=3")
@@ -75,3 +80,21 @@ if __name__ == "__main__":
         assert int(link[2]) == i
     assert int(link[3]) > 0
     shot("alt")
+
+    # Back uses the retained response. Preserve the last selection across
+    # page jumps, then reacquire the first visible link in either direction.
+    step("f2", r"agave: back cache hit[\s\S]*?agave: paint .*links=4")
+    height = {"el71": 246, "s75": 128}[board]
+    for direction in ("up", "down"):
+        assert step("4")[2] == "3"
+        for _ in range(10):
+            result = step("left")
+            assert result[2] == "3"
+            if result[3] == "0":
+                break
+        assert result[3] == "0"
+        assert step(direction)[2] == "0"
+        jump = step("right")
+        assert jump[2] == "0" and int(jump[3]) == height
+        back = step("left")
+        assert back[2] == "0" and back[3] == "0"

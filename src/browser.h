@@ -23,17 +23,55 @@ enum command {
 	BOOKMARK,
 	CLEAR_RECENT
 };
+struct choice {
+	char *label;
+	unsigned index;
+	bool selected;
+};
 struct link {
 	char *url, *label;
 	int x, y, w, h, kind;
 	char *value;
 	unsigned short first, lines;
 	bool image;
+	struct choice *choices;
+	unsigned choice_count, selected;
 };
 struct fragment {
 	int x, y, w, h;
 };
+struct asset {
+	char *address, *bytes;
+	uint16_t *pixels;
+	unsigned w, h;
+	char mime[48];
+	size_t len;
+};
+struct asset_set {
+	struct asset items[12];
+	unsigned count, bytes;
+};
+void forget_assets(struct asset_set *);
+enum navigation {
+	REPLACE,
+	PUSH,
+	POP
+};
+#define BACK_LIMIT 8
+struct back_entry {
+	struct asset_set *assets;
+	char address[URL_MAX + 1];
+	char *body;
+	size_t len;
+	int x, y, focus;
+	bool raw, picture;
+};
 struct page {
+	struct asset_set assets;
+	enum navigation navigation;
+	struct back_entry history[BACK_LIMIT];
+	unsigned depth;
+	bool cacheable, restored;
 	pthread_t worker;
 	pthread_mutex_t lock;
 	pthread_cond_t ready;
@@ -62,6 +100,10 @@ struct page {
 	unsigned ticks;
 	char input[1025], body[FORM_MAX + 1];
 };
+void history_trim(struct page *, bool all);
+void history_commit(struct page *, const char *);
+bool release_cached_page(void);
+bool history_evict(struct page *);
 bool focus_visible(struct page *, enum command, int, int, int *, int *);
 bool image_ready(void);
 void verify_file(const char *path);

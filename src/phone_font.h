@@ -101,3 +101,43 @@ extern "C" void ag_bitmap_text(ps_context *gc, int style, float x, float y,
 		}
 	}
 }
+
+// Integer translation and a device clip cover normal page backgrounds and
+// one-pixel underlines. Leave transformed and translucent paths to Picasso.
+extern "C" bool ag_solid(void *context, float x, float y, float w, float h, unsigned rgb) {
+	auto gc = static_cast<ps_context *>(context);
+	auto canvas = gc->canvas;
+	const auto &state = *gc->state;
+	const auto &m = state.world_matrix;
+	const auto &clip = state.clip;
+	if (canvas->fmt != COLOR_FORMAT_RGB565 || state.alpha != 1 || state.shadow.use_shadow ||
+	        m.sx() != 1 || m.sy() != 1 || m.shx() || m.shy() || clip.type != picasso::clip_device)
+		return false;
+	x += m.tx();
+	y += m.ty();
+	if (!(x > -1e7f && x < 1e7f && y > -1e7f && y < 1e7f && w >= 0 && w < 1e7f &&
+	            h >= 0 && h < 1e7f) || x != int(x) || y != int(y) || w != int(w) || h != int(h))
+		return false;
+	int left = int(x), top = int(y), right = left + int(w), bottom = top + int(h);
+	if (left < clip.rect.x1) left = clip.rect.x1;
+	if (top < clip.rect.y1) top = clip.rect.y1;
+	if (right > clip.rect.x2) right = clip.rect.x2;
+	if (bottom > clip.rect.y2) bottom = clip.rect.y2;
+	if (left < 0) left = 0;
+	if (top < 0) top = 0;
+	if (right > int(canvas->buffer.width())) right = canvas->buffer.width();
+	if (bottom > int(canvas->buffer.height())) bottom = canvas->buffer.height();
+	if (left >= right || top >= bottom)
+		return true;
+	uint16_t color = ((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x7e0) | ((rgb >> 3) & 31);
+	for (int row = top; row < bottom; ++row) {
+		auto dst = reinterpret_cast<uint16_t *>(canvas->buffer.buffer() +
+		        row * canvas->buffer.stride()) + left;
+		if (color == 0xffff || !color)
+			memset(dst, color & 255, (right - left) * 2);
+		else
+			for (int col = left; col < right; ++col)
+				*dst++ = color;
+	}
+	return true;
+}

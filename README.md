@@ -2,7 +2,7 @@
 
 Agave as an installable FW89 keypad browser. It connects directly over HTTP or HTTPS. Rendering, text extraction, image decoding and optional JavaScript all run on the phone.
 
-**agave.pkg89** installs Agave 1.11 with QuickJS. **Requires FW89 with the SDK 0.74 glyph API** from branch `fw89-agave-sdk` or the matching patch in the bundle. Older firmware cannot load this package.
+**agave.pkg89** installs Agave 1.13 with QuickJS. **Requires FW89 with the SDK 0.74 glyph API** from branch `fw89-agave-sdk` or the matching patch in the bundle. Older firmware cannot load this package.
 
 In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
 
@@ -10,37 +10,37 @@ In Files, open the package and select **Install**, then confirm. Open Agave from
 
 | Key | Action |
 | --- | --- |
-| 0 | Edit the address. A bare host uses HTTPS. |
+| 0 | Edit the address. A new address starts with `https://` so the first typed letter is lowercase. |
 | 1 | Open Download link with the focused link highlighted. |
-| Up / Down | Select nearby links and form controls in visual order. Scroll by 36 pixels through gaps. |
-| Left / Right | Select links in Fit width, pan in Original layout. |
+| Up / Down | Select nearby links and form controls in visual order. In Fit width, either key selects the first visible link if the selection is off screen. Scroll by 36 pixels through gaps. |
+| Left / Right | In Fit width, scroll one full screen up / down without changing selection. In Original layout, pan horizontally. |
 | 2 / 8 | Previous / next screen, or previous / next text chunk in the reader. |
 | 3 | Submit the form containing the focused field. |
 | 4 / 6 | Previous / next link or form control in graphics mode. |
-| Center | Open the selected item, edit a field, cycle a select box or press a button. With no selection, show the link list. |
+| Center | Open the selected item, edit a field, open a dropdown list or press a button. With no selection, show the link list. |
 | 5 | Show the link list, including in the text reader. |
 | 7 | Toggle full text. From automatic reader mode this reveals the header and earlier links. |
 | 9 | Toggle JavaScript, also available in Options. |
-| Left softkey | Options, including Hide page images, Block stylesheets, Reload, Home and Close. |
-| Right softkey | Stop, Back or Exit. Back fetches the previous address again. |
+| Left softkey | Options, including Hide page images, Block stylesheets, Reload, Home and Exit. Press Up once for Exit. |
+| Right softkey | Stop, Back or Exit. Back uses the previous page from RAM when available. |
 
 Fit width is on by default. Choose **Options → Original layout** or **Options → Fit width** to switch. If the main landmark starts a screen or more below the top, Agave scrolls to it and lists its links first. Scroll up to reach the header. It stacks table cells, wraps long strings, removes fixed widths and disables sideways navigation. If the result still exceeds the panel width, Agave uses the native text reader. Original layout restores the site's dimensions. Both modes cap CSS font sizes before layout at 16 px on EL71 and 13 px on S75. In Fit width, an image-only link with an unavailable bitmap shows its alt text or [Image]. The highlight follows each wrapped line. Changing rendering options rebuilds the document and can rerun enabled scripts.
 
 Page text uses FW89's built-in caption and body fonts, regular and strong. Agave uses the same glyph advances for wrapping and painting. It no longer embeds a TTF or links FreeType. CSS font sizes map to these two sizes. There are no custom faces, italic outlines or optional font packs in graphical mode. Characters outside the system face use a replacement glyph or question mark. Picasso still paints the rest of the page. When images above the main section load late, Agave keeps the main content or the focused link in view.
 
-With Fit width, scripts off and JS requests off, Agave removes inline scripts, templates, SVG and large inline stylesheets from the rendering copy of pages of at least 8 KiB. A blank initial viewport triggers text mode. Automatic text starts at the main landmark where available. Press 7 to see the full retained text and again to restore the automatic choice. A title alone may be all the site supplies.
+With Fit width, scripts off and JS requests off, Agave removes inline scripts, templates, SVG and large inline stylesheets from the rendering copy of pages of at least 8 KiB. In Fit width, a blank initial viewport triggers text mode even with JavaScript on. Pages that depend on JavaScript modules may show only a title and a fallback message. Automatic text starts at the main landmark where available. Press 7 to see the full retained text and again to restore the automatic choice. A title alone may be all the site supplies.
 
 **JavaScript starts on** each time you launch Agave. Choose **Options → Disable JavaScript** or press **9** to turn it off for the session. Choose **Options → Enable JavaScript** or press **9** again to restore it. External scripts and requests made by scripts require **Allow JS requests**. Site data starts off.
 
-**Page images and same-origin stylesheets start on.** Options has separate **Hide page images** and **Block stylesheets** switches. Up to six images load one at a time in the background. They may come from other hosts and are fetched without cookies. HTTPS pages cannot load images over HTTP. Agave recognizes ordinary img sources and falls back to data-src or the first srcset or data-srcset candidate. It displays the first frame of supported bitmaps. Images fit the available page height and preserve their proportions. Focusing an image link inverts only a two-pixel border.
+**Page images and same-origin stylesheets start on.** Options has separate **Hide page images** and **Block stylesheets** switches. Up to six images load one at a time in the background. A small box with three dots marks each pending image. Slow transfers can continue while data arrives. Agave retries an interrupted image once. They may come from other hosts and are fetched without cookies. HTTPS pages cannot load images over HTTP. Agave recognizes ordinary img sources and falls back to data-src or the first srcset or data-srcset candidate. It displays the first frame of supported bitmaps. Images fit the available page height and preserve their proportions. Focusing an image link inverts only a two-pixel border.
 
-Changing layout or JavaScript settings can reuse up to 256 KiB of downloaded images and styles from the current document when site data is off. Reloading, opening a new page or clearing site data drops these copies. The same budget now includes decoded pixels, which Agave discards first when new files need space. Before first paint, Agave dispatches events until parsing finishes, the request queue is empty and no timer is due, with a limit of 24 passes. Idle timer checks skip reflow when there is no timer due and no image ready.
+Changing layout or JavaScript settings can reuse up to 256 KiB of downloaded images and styles from the current document when site data is off. Reloading or clearing site data drops these copies. The same budget now includes decoded pixels, which Agave discards first when new files need space. Before first paint, Agave dispatches events until parsing finishes, the request queue is empty and no timer is due, with a limit of 24 passes. Idle timer checks skip reflow when there is no timer due and no image ready.
 
 ### Loading and recovery
 
 The strip above the softkeys shows the current step from host lookup and TLS through receiving the page, processing scripts and laying out the document. When the size is known, the percentage describes the current transfer or image decode. Otherwise the bar moves back and forth, with a byte count when data arrives. The full screen returns to the page when loading finishes.
 
-For HTTPS page GETs, Agave requests HTTP keep-alive and closes its socket when it reaches the declared length or final chunk. It opens a fresh connection for each request. For a top-level HTML GET interrupted after the body starts, Agave retries once on a new connection. A successful retry replaces the whole document. The two responses may differ, so Agave never joins them. After a 200 page body starts, the idle limit is 20 seconds. Incoming TLS bytes count even within an unfinished record. A second interruption can leave a usable prefix. Agave displays that text and links under **Partial: disconnected**, with no scripts or graphic rendering. It rejects invalid gzip checksums. The automatic recovery excludes POSTs, background resources and file transfers.
+For HTTPS pages and inline resources, Agave requests HTTP keep-alive and closes its socket when it reaches the declared length or final chunk. It opens a fresh connection for each request. For a top-level HTML GET interrupted after the body starts, Agave retries once on a new connection. A successful retry replaces the whole document. The two responses may differ, so Agave never joins them. After a 200 page body starts, the idle limit is 20 seconds. Incoming TLS bytes count even within an unfinished record. A second interruption can leave a usable prefix. Agave displays that text and links under **Partial: disconnected**, with no scripts or graphic rendering. It rejects invalid gzip checksums. Partial text recovery excludes POSTs, background resources and file transfers.
 
 If a page request fails, Agave keeps a scrollable error screen open with the reason, last step and requested address. **Back** restores the previous view without fetching it again. **Retry** repeats the request. After a failed POST, Agave leaves Retry unavailable to avoid duplicating a submission. **Stop** cancels loading without showing a connection error. If an HTTP error includes a readable page, Agave displays the server's page and includes its HTTP code in the title.
 
@@ -50,10 +50,10 @@ The left softkey opens Options. The default destination for downloads and saved 
 
 * Press **1** or choose **Options → Download link** to list the current page’s links. The list starts on the focused link, or at the first link when none is selected. Choose one to open **Save to**. **Download URL** opens an address editor. Opening a normal link to an attachment or unsupported binary response also offers Save. Confirming this prompt opens the same picker. Each download makes a fresh GET.
 * **Save HTML** writes the retained HTML before reflow, independent of changes made by scripts. The file contains no bundled images, stylesheets or scripts from other requests. **Save partial HTML** warns that a page hit the limit or that the decoder skipped inline data. Use **Download URL** to try a full source transfer. Plain text pages have **Save text**.
-* **Images** lists up to 32 HTTP(S) image references in the downloaded markup. Choose one to fetch it explicitly and preview its first frame at screen size. **Save image** stores the original file bytes, including the other frames, without rescaling. Direct HTTP(S) image URLs also open in the viewer. Back fetches the previous page. Choose **Show page images** to restore inline images if you disabled them.
+* **Images** lists up to 32 HTTP(S) image references in the downloaded markup. Choose one to fetch it explicitly and preview its first frame at screen size. **Save image** stores the original file bytes, including the other frames, without rescaling. Direct HTTP(S) image URLs also open in the viewer. Back returns to the previous page. Choose **Show page images** to restore inline images if you disabled them.
 * The **Download** screen shows the destination filename, received size and average speed. If the server reports the size, Agave shows a progress bar, percentage and estimated time remaining. For unknown sizes, an animated bar above the softkeys shows activity. Press **Hide** to browse while the transfer continues.
 * In **Save to**, press Centre for the default **Downloads** folder, or open the phone or a mounted card, enter or create a folder and press **Save**. The destination applies to this transfer. Saving an already open page or image still uses the default folder.
-* **Options → Downloads** shows up to six transfers. Press Up once from Address to reach it. Open a row and press **Options** to pause, resume, retry or cancel. Only one file transfers at a time alongside browsing. Pausing a file frees the download slot for another queued file. Once the list fills, new transfers reuse finished entries without removing saved files.
+* **Options → Downloads** shows up to six transfers. Press Up twice from Address to reach it. Open a row and press **Options** to pause, resume, retry or cancel. Only one file transfers at a time alongside browsing. Pausing a file frees the download slot for another queued file. Once the list fills, new transfers reuse finished entries without removing saved files.
 * Resume sends a byte range from the last successful write and includes an If-Range validator when a strong ETag or Last-Modified is available. Agave checks the returned range and total before appending. Without a validator it cannot detect a same-size change on the server. A full response restarts from zero. A rejected range (416) retries as a full request. Servers that insist on gzip also restart from zero. Cancellation discards the temporary file. The queue and partial transfers live only while Agave is running. Closing Agave discards unfinished work.
 * When site data is enabled, a download uses the cookies for its initial URL at selection time. Agave drops that snapshot on redirects and when you block or clear site data. File transfers do not update the page cookie store.
 * Downloads request identity encoding and stream through a bounded receive buffer to a temporary file. Agave commits the completed file after checking the transfer framing. Free phone storage and the filesystem limit file size. Responses that insist on gzip use the bounded page decoder. Truncated or shortened downloads are rejected. Image preview also uses the 384 KiB page limit. Choose **Download link** for larger pictures.
@@ -62,13 +62,15 @@ The left softkey opens Options. The default destination for downloads and saved 
 
 **Add bookmark** saves the current address. **Bookmarks** opens the list. Open a saved page and select **Remove bookmark** to remove it. There is room for 24 bookmarks. **History** keeps the last 24 distinct successful GET addresses, newest first. The lists survive closing and reopening the browser. **Clear history** also resets Back and leaves bookmarks and site data alone.
 
+Back keeps up to eight previous addresses. With site data off, Agave uses up to 512 KiB of RAM for complete GET responses and their downloaded images and styles. It drops decoded pixels when leaving a page. Back rebuilds the document and restores its graphical scroll position and selection where possible. Enabled scripts can run again. The oldest cached responses are released first when memory runs low. Evicted pages, POST results, incomplete responses and pages marked no-store or no-cache require a fresh GET. Reload always requests a fresh copy.
+
 The lists are local, unencrypted files under `/data/fw89var/apps`. Addresses can include query strings. They are separate from optional site data. POST bodies, failed requests, home and file transfers are excluded from the history list.
 
 ### Interactive pages
 
 In-page rich-text editing, design mode and formatting commands are disabled. Text inputs, text areas and password fields use the firmware editor.
 
-Use 4 and 6 to focus fields and Center to edit. Password fields use the firmware secret editor. Press 3 on a field or activate a submit button. Agave uses the DOM form encoder, including hidden fields. Same-origin GET and URL-encoded POST are supported. Form bodies have a 4 KiB limit. Multipart uploads and cross-origin submissions are blocked. Back and Reload use GET and never replay a POST.
+Use 4 and 6 to focus fields and Center to edit. Text fields and text areas support T9 when the matching firmware dictionary is installed. Hold # to choose an input mode. Password fields use the firmware secret editor. Dropdowns open a scrollable list with the current option marked. Choose with Center or cancel with Back. Disabled choices are skipped. A change handler can open a same-origin URL by assigning document.location. Press 3 on a field or activate a submit button. Agave uses the DOM form encoder, including hidden fields. Same-origin GET and URL-encoded POST are supported. Form bodies have a 4 KiB limit. Multipart uploads and cross-origin submissions are blocked. Back and Reload use GET and never replay a POST.
 
 **Allow JS requests** permits scripts to make same-origin GET requests using a limited fetch API with status, ok, text() and json(). Stylesheets, external scripts and these requests share a six-request allowance and a 30-second aggregate wait budget. Images use their own queue. The network work runs on the page worker and can delay scripts. JavaScript timers receive up to 30 idle dispatches at roughly one-second intervals after loading. They pause when the app leaves the foreground. There is no continuously running background service.
 
@@ -159,6 +161,10 @@ python3 test/live.py el71 tmp/live 123456789
 ```
 
 For image and stylesheet tests start `AGAVE_INLINE=1 python3 test/sites.py`. Boot the fixture below and run `python3 test/inline.py el71 inline` or substitute `s75`. One image is on port 8893. The other uses srcset. Expect two requests for mark.png and one for colors.css per board. Changing settings should not repeat them. Check for a green heading with both orange and teal swatches, followed by captures with images hidden, restored and stylesheets off.
+
+With a fresh fixture boot and port 8891 free, run `python3 test/back.py el71 back` or substitute `s75`. This test serves a truncated PNG, verifies one retry and checks that Back restores the page and image without any new request.
+
+For form tests boot the fixture with port 8891 free, wait for registration and run `python3 test/forms.py el71 forms` or substitute `s75`. This checks dropdowns, cancellation, GET and POST values, a checkbox, hidden and password fields, a textarea, a change handler and Exit.
 
 For loading tests start `AGAVE_LOADING=1 python3 test/sites.py` and run `python3 test/loading.py el71 load` or substitute `s75` after booting the fixture below. The local server delays headers, sends fixed and chunked pages, then closes a connection without a reply. Check the screenshots for the persistent error, Retry, Back, and the two download sizes.
 

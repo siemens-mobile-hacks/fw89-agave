@@ -33,6 +33,8 @@ static struct block *reserve(size_t len) {
 	if (len > LIMIT - total || sizeof(struct block) > LIMIT - total - len)
 		return NULL;
 	struct block *p = malloc(sizeof(*p) + len);
+	while (!p && release_cached_page())
+		p = malloc(sizeof(*p) + len);
 	if (!p)
 		return NULL;
 	p->next = head;
@@ -115,7 +117,10 @@ void *ag_realloc(void *ptr, size_t n) {
 		size_t base = total - s->len;
 		if (n > LIMIT - base)
 			ag_abort();
-		struct block *p = realloc((struct block *)ptr - 1, sizeof(*p) + n);
+		struct block *p;
+		do {
+			p = realloc((struct block *)ptr - 1, sizeof(*p) + n);
+		} while (!p && release_cached_page());
 		if (!p)
 			ag_abort();
 		if (p->prev)
@@ -171,7 +176,9 @@ void engine_clear(void) {
 	peak = 0;
 }
 void engine_begin(void) {
-	initial = malloc(ag_data_end - ag_data);
+	do {
+		initial = malloc(ag_data_end - ag_data);
+	} while (!initial && release_cached_page());
 	if (!initial)
 		ag_abort();
 	memcpy(initial, ag_data, ag_data_end - ag_data);

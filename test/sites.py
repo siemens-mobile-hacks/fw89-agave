@@ -34,7 +34,7 @@ PAGES = {
         <img srcset="/mark.png 36w, /missing.png 120w"><br>
         <a href="/one">Link</a><script src="/blocked.js"></script>""",
     "/one": ('<a href="/alpha">Alpha</a><br><a href="/beta">Beta</a>'
-             + '<p>Plain text between links.</p>' * 9
+             + '<p>Plain text between links.</p>' * 16
              + '<a href="/beta"> <picture><source srcset="/none" type="image/avif">'
                '<img src="/mark.png" alt="A long image description on two lines"></picture> </a>'),
     "/scroll": ('<div style="font-size:96px">Big type</div>'

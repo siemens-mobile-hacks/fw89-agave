@@ -20,7 +20,7 @@ extern bool ag_loading(MaCrossView *);
 
 extern void ag_image_links(MaCrossView *);
 extern void ag_limit(void);
-extern void ag_activate(int, const char *, bool);
+extern void ag_activate(int, const char *, bool, int);
 
 #ifndef FIRST_LINK
 #define FIRST_LINK "https://example.com/"
@@ -49,7 +49,11 @@ static const char home[] =
 // Stack table cells rather than shrinking their contents to unreadable columns.
 static const char fit_css[] =
         "html,body {margin:0!important;padding:0!important;border:0!important}"
-        "body {padding:3px!important}"
+        "body {display:block!important;padding:3px!important}"
+        "*{box-shadow:none!important;text-shadow:none!important;transform:none!important;"
+        "border-radius:0!important}"
+        "a,span{padding-top:0!important;padding-bottom:0!important}"
+        "iframe{display:none!important}"
         "* {min-width:0!important;max-width:100%!important;width:auto!important;"
         "box-sizing:border-box!important;position:static!important;float:none!important;"
         "white-space:normal!important;word-wrap:break-word!important;overflow-wrap:anywhere!"
@@ -57,17 +61,24 @@ static const char fit_css[] =
         "margin-left:0!important;margin-right:0!important;padding-left:0!important;padding-right:"
         "0!important;"
         "height:auto!important;max-height:none!important;overflow:visible!important}"
-        "table,tbody,thead,tfoot,th,td,tr,caption,section,article,main,header,footer,nav,div,form,"
+        "table,tbody,thead,tfoot,th,td,tr,caption,section,article,main,header,footer,nav,form,"
         "figure {display:block!important}"
         "tr{margin-bottom:4px!important}pre,code{white-space:pre-wrap!important;word-break:break-"
         "all!important}"
         "h1,h2,h3{font-size:120%!important;margin:4px 0!important}td a+a{margin-left:3px!important}"
         "li{list-style-position:inside!important}input,select,textarea {max-width:90%!important}"
+        "input[type=checkbox],input[type=radio]{width:14px!important;height:14px!important}"
         "script,style,head,template,[hidden]{display:none!important}";
 
 static atomic_uint owned;
 static struct page *active;
 static MaCrossView *view;
+bool release_cached_page(void) {
+	return active && history_evict(active);
+}
+bool ag_fit_width(void) {
+	return active->fit;
+}
 static uint32_t until;
 static int remaining;
 static uint32_t resource_time;
@@ -102,6 +113,9 @@ static void forget_links(struct page *p) {
 		free(l->url);
 		free(l->label);
 		free(l->value);
+		while (l->choice_count)
+			free(l->choices[--l->choice_count].label);
+		free(l->choices);
 	}
 	p->focus = -1;
 }
@@ -149,13 +163,32 @@ int page_control(const char *label, const char *value, int kind, int x, int y, i
 	}
 	return p->count++;
 }
+// Snapshot labels on the worker. The list never reads the live DOM.
+bool page_choice(int control, unsigned index, const char *label, bool selected) {
+	struct link *l = &active->links[control];
+	unsigned n = l->choice_count;
+	if (n % 16 == 0) {
+		struct choice *choices = realloc(l->choices, (n + 16) * sizeof(*choices));
+		if (!choices)
+			return false;
+		l->choices = choices;
+	}
+	char *copy = strndup(label && *label ? label : "(empty)", 192);
+	if (!copy)
+		return false;
+	l->choices[n] = (struct choice){copy, index, selected};
+	if (selected)
+		l->selected = n;
+	l->choice_count++;
+	return true;
+}
 const char *page_storage_read(void) {
 	return active->site_data && strcmp(active->address, HOME) ? sites_get(&active->origin) : NULL;
 }
 int page_storage_write(const char *json) {
 	return page_storage_read() ? sites_put(&active->origin, json) : -1;
 }
-void page_form(const char *target, const char *method, const char *encoded) {
+static void form_request(const char *target, const char *method, const char *encoded, bool location) {
 	struct page *p = active;
 	if (!p->submitting || p->form_ready)
 		return;
@@ -166,7 +199,7 @@ void page_form(const char *target, const char *method, const char *encoded) {
 	        url_port(&u) != url_port(&p->origin))
 		return;
 	bool post = !strcasecmp(method, "POST");
-	if (!post) {
+	if (!post && !location) {
 		u.path[strcspn(u.path, "?")] = 0;
 		if (strlen(u.path) + 1 + strlen(encoded) >= sizeof(u.path))
 			return;
@@ -184,56 +217,52 @@ void page_form(const char *target, const char *method, const char *encoded) {
 	p->form_ready = true;
 	p->form_rejected = false;
 }
+void page_form(const char *target, const char *method, const char *encoded) {
+	form_request(target, method, encoded, false);
+}
+bool page_location(const char *target) {
+	if (!active->submitting)
+		return false;
+	form_request(target, "GET", "", true);
+	return true;
+}
 static bool image_progress(void *context, unsigned permille) {
 	progress(active, "Decoding image", permille, 1000);
 	return !active->stop && !active->cancel;
 }
-// Retain small, anonymous assets only for reflowing the current document.
-// Reload, navigation, site-data changes and shutdown discard them.
-struct asset {
-	char *address, *bytes;
-	uint16_t *pixels;
-	unsigned w, h;
-	char mime[48];
-	size_t len;
-};
-static struct asset assets[12];
-static unsigned asset_count, asset_bytes;
-
-static void forget_assets(void) {
-	while (asset_count) {
-		struct asset *a = &assets[--asset_count];
-		free(a->address);
-		free(a->bytes);
-		free(a->pixels);
-		a->pixels = NULL;
-	}
-	asset_bytes = 0;
+static int open_picture(const char *bytes, size_t len, const struct fw89_picture_opts *opts,
+        struct fw89_picture **out) {
+	int err;
+	do {
+		err = fw89_picture_open_mem(bytes, len, opts, out);
+	} while (err == -ENOMEM && release_cached_page());
+	return err;
 }
-
 static struct asset *lookup(const char *address, bool image) {
-	for (unsigned i = 0; i < asset_count; i++)
-		if ((!strncasecmp(assets[i].mime, "image/", 6)) == image &&
-		        !strcmp(assets[i].address, address))
-			return &assets[i];
+	struct asset_set *set = &active->assets;
+	for (unsigned i = 0; i < set->count; i++)
+		if ((!strncasecmp(set->items[i].mime, "image/", 6)) == image &&
+		        !strcmp(set->items[i].address, address))
+			return &set->items[i];
 	return NULL;
 }
 
 static void retain(const char *address, const struct fetch_result *r) {
-	if (asset_count == 12 || !r->len || active->site_data)
+	struct asset_set *set = &active->assets;
+	if (set->count == 12 || !r->len || r->no_store || active->site_data)
 		return;
 	// Prefer keeping source bytes over re-fetching them on slow connections.
-	for (unsigned i = 0; i < asset_count && r->len > 256 * 1024 - asset_bytes; i++) {
-		struct asset *old = &assets[i];
+	for (unsigned i = 0; i < set->count && r->len > 256 * 1024 - set->bytes; i++) {
+		struct asset *old = &set->items[i];
 		if (old->pixels) {
-			asset_bytes -= old->w * old->h * 2;
+			set->bytes -= old->w * old->h * 2;
 			free(old->pixels);
 			old->pixels = NULL;
 		}
 	}
-	if (r->len > 256 * 1024 - asset_bytes)
+	if (r->len > 256 * 1024 - set->bytes)
 		return;
-	struct asset *a = &assets[asset_count];
+	struct asset *a = &set->items[set->count];
 	a->address = strdup(address);
 	if (!a->address)
 		return;
@@ -245,8 +274,8 @@ static void retain(const char *address, const struct fetch_result *r) {
 	memcpy(a->bytes, r->body, r->len);
 	strcpy(a->mime, r->content_type);
 	a->len = r->len;
-	asset_bytes += r->len;
-	asset_count++;
+	set->bytes += r->len;
+	set->count++;
 }
 
 // A page-limit longjmp during frame allocation also reaches clear_view,
@@ -259,12 +288,13 @@ void page_image_close(void) {
 	}
 }
 const void *page_image(const char *bytes, size_t n, int *w, int *h) {
+	struct asset_set *set = &active->assets;
 	if (!active->inline_images)
 		return NULL;
 	struct asset *match = NULL;
-	for (unsigned i = 0; i < asset_count; i++) {
-		if (assets[i].len == n && !memcmp(assets[i].bytes, bytes, n)) {
-			match = &assets[i];
+	for (unsigned i = 0; i < set->count; i++) {
+		if (set->items[i].len == n && !memcmp(set->items[i].bytes, bytes, n)) {
+			match = &set->items[i];
 			break;
 		}
 	}
@@ -278,7 +308,7 @@ const void *page_image(const char *bytes, size_t n, int *w, int *h) {
 		        .max_h = active->h,
 		        .bg = 0xffffff,
 		        .progress = image_progress};
-		if (fw89_picture_open_mem(bytes, n, &opts, &decoded))
+		if (open_picture(bytes, n, &opts, &decoded))
 			return NULL;
 		if (!decoded->w || !decoded->h || decoded->w > (unsigned)active->w ||
 		        decoded->h > (unsigned)active->h) {
@@ -289,11 +319,11 @@ const void *page_image(const char *bytes, size_t n, int *w, int *h) {
 		*h = decoded->h;
 		src = decoded->px;
 		size_t size = decoded->w * decoded->h * 2;
-		if (match && size <= 256 * 1024 - asset_bytes && (match->pixels = malloc(size))) {
+		if (match && size <= 256 * 1024 - set->bytes && (match->pixels = malloc(size))) {
 			memcpy(match->pixels, src, size);
 			match->w = *w;
 			match->h = *h;
-			asset_bytes += size;
+			set->bytes += size;
 		}
 	}
 	printf("agave: image %dx%d%s\n", *w, *h, decoded ? "" : " cached");
@@ -309,21 +339,20 @@ static struct {
 	struct url url;
 	char *original;
 	unsigned redirects;
+	bool retried;
 } pictures[6];
 static unsigned first_pic, num_pics;
 static fetch *transfer;
-static uint32_t started;
 static struct fetch_result pic_result;
 
 static void start_picture(void) {
 	while (first_pic < num_pics) {
 		int err;
-		transfer =
-		        fetch_start(&pictures[first_pic].url, NULL, "", RESOURCE_REQUEST, NULL, 80, &err);
-		if (transfer) {
-			started = page_ms();
+		do {
+			transfer = fetch_start(&pictures[first_pic].url, NULL, "", RESOURCE_REQUEST, NULL, 80, &err);
+		} while (!transfer && err == -ENOMEM && release_cached_page());
+		if (transfer)
 			return;
-		}
 		ag_image_done(pictures[first_pic++].handle, NULL, NULL, -1);
 	}
 }
@@ -333,7 +362,9 @@ bool image_ready(void) {
 		return false;
 	struct fetch_progress state;
 	fetch_get(transfer, &state);
-	if (state.bytes > 192 * 1024 || state.total > 192 * 1024 || page_ms() - started > 180000)
+	// fetch already enforces an idle timeout. Allow slow GPRS transfers
+	// to finish as long as data keeps arriving.
+	if (state.bytes > 192 * 1024 || state.total > 192 * 1024)
 		fetch_cancel(transfer);
 	return state.finished;
 }
@@ -352,9 +383,23 @@ static void finish_picture(void) {
 		start_picture();
 		return;
 	}
+	// Restart a lost image GET once. Never feed a partial bitmap to WebCore.
+	if (!pictures[first_pic].retried && !active->cancel && !active->stop &&
+	        (err == -ECONNRESET || err == -EPIPE || err == -ENOTCONN || err == -ETIMEDOUT ||
+	                (!err && (!r->status || (r->status == 200 && r->truncated &&
+	                        r->len <= 192 * 1024 && r->content_length <= 192 * 1024))))) {
+		pictures[first_pic].retried = true;
+		free(r->body);
+		r->body = NULL;
+		printf("agave: retry image\n");
+		start_picture();
+		return;
+	}
 	bool valid = !err && r->status == 200 && r->body && !r->truncated &&
 	             !strncasecmp(r->content_type, "image/", 6) && !fetch_unpack(r) && !r->truncated &&
 	             r->len && r->len <= 192 * 1024;
+	if (!valid)
+		printf("agave: image failed err=%d status=%d bytes=%u\n", err, r->status, (unsigned)r->len);
 	if (valid && pictures[first_pic].original)
 		retain(pictures[first_pic].original, r);
 	void *h = pictures[first_pic++].handle;
@@ -380,6 +425,7 @@ int page_queue_image(void *h, const char *address) {
 	pictures[num_pics].original = strdup(address);
 	pictures[num_pics].url = url;
 	pictures[num_pics].redirects = 0;
+	pictures[num_pics].retried = false;
 	pictures[num_pics++].handle = h;
 	if (!transfer)
 		start_picture();
@@ -492,14 +538,21 @@ static void reader(struct page *p, const char *reason) {
 		p->text = strdup("No readable HTML. This site may require JavaScript.");
 		status(p, "No readable text");
 	} else {
-		if (!p->count && !strchr(p->text, '\n') && strlen(p->text) < 100 &&
-		        !strcmp(reason, "Text: empty layout")) {
-			char *notice = malloc(180);
-			if (notice) {
-				snprintf(notice, 180, "%s\n\nLimited content. This site may require JavaScript.",
-				        p->text);
-				free(p->text);
-				p->text = notice;
+		if (!p->count && !strcmp(reason, "Text: empty layout") && strlen(p->text) < 256) {
+			const char *hint = NULL;
+			if (p->script && (strstr(p->html, "type=\"module\"") ||
+			        strstr(p->html, "type='module'")))
+				hint = "Agave cannot run JavaScript modules on this page.";
+			else if (!strchr(p->text, '\n'))
+				hint = "Limited content. This site may require JavaScript.";
+			if (hint) {
+				size_t size = strlen(p->text) + strlen(hint) + 3;
+				char *notice = malloc(size);
+				if (notice) {
+					snprintf(notice, size, "%s\n\n%s", p->text, hint);
+					free(p->text);
+					p->text = notice;
+				}
 			}
 		}
 		status(p, "%s", reason);
@@ -510,7 +563,7 @@ static bool direct_image(struct page *p, const struct fetch_result *r) {
 	struct fw89_picture *pic = NULL;
 	struct fw89_picture_opts opts = {
 	        .max_w = p->w, .max_h = p->h, .bg = 0xffffff, .progress = image_progress};
-	if (r->truncated || r->shortened || fw89_picture_open_mem(r->body, r->len, &opts, &pic))
+	if (r->truncated || r->shortened || open_picture(r->body, r->len, &opts, &pic))
 		return false;
 	if (pic->w > (unsigned)p->w || pic->h > (unsigned)p->h) {
 		fw89_picture_close(pic);
@@ -625,6 +678,7 @@ static bool get_page(struct page *p) {
 	char address[URL_MAX + 1];
 	strcpy(address, p->requested);
 	struct fetch_result r = {0};
+	p->restored = false;
 	if (!strcmp(address, HOME)) {
 		url_parse(&u, "https://example.com/");
 		r.body = strdup(home);
@@ -633,7 +687,21 @@ static bool get_page(struct page *p) {
 		if (url_parse(&u, address)) {
 			return failure(p, "Invalid page address.");
 		}
-		int err = download(p, &u, &r, 0);
+		struct back_entry *entry = p->navigation == POP && p->depth && !p->site_data
+		        ? &p->history[p->depth - 1] : NULL;
+		int err = 0;
+		if (entry && entry->body && !strcmp(entry->address, address)) {
+			p->restored = true;
+			r.body = entry->body;
+			entry->body = NULL;
+			r.len = entry->len;
+			r.status = 200;
+			strcpy(r.content_type, entry->picture ? "image/*" : entry->raw ? "text/plain" : "text/html");
+			printf("agave: back cache hit bytes=%u\n", (unsigned)r.len);
+		} else {
+			history_trim(p, false);
+			err = download(p, &u, &r, 0);
+		}
 		if (!err && r.offer) {
 			p->offer = true;
 			status(p, "Download file?");
@@ -668,10 +736,12 @@ static bool get_page(struct page *p) {
 	if (!r.body) {
 		return failure(p, "Insufficient memory.");
 	}
+	history_commit(p, address);
+	p->cacheable = !p->post && !p->site_data && !r.no_store && r.status == 200 &&
+	        !r.truncated && !r.shortened && !r.interrupted;
 	p->raw = *r.content_type && strncasecmp(r.content_type, "text/html", 9) &&
 	         strncasecmp(r.content_type, "application/xhtml+xml", 21);
 	status(p, "Reading document");
-	forget_assets();
 	p->loaded = true;
 	p->picture = !strncasecmp(r.content_type, "image/", 6);
 	p->partial = r.truncated || r.shortened;
@@ -683,7 +753,6 @@ static bool get_page(struct page *p) {
 		printf("agave: history write failed\n");
 	p->interrupted = r.interrupted;
 	p->shortened = r.shortened || r.interrupted;
-	free(p->html);
 	p->html = r.body;
 	p->len = r.len;
 	p->origin = u;
@@ -813,10 +882,29 @@ static void highlight(struct page *p) {
 		invert(p, l->x + l->w - 2, l->y + 2, 2, l->h - 4);
 		return;
 	}
-	invert(p, l->x, l->y, l->w, l->h);
-	for (unsigned i = 0; i < l->lines; i++) {
-		struct fragment *f = &p->fragments[l->first + i];
-		invert(p, f->x, f->y, f->w, f->h);
+	if (!l->lines) {
+		invert(p, l->x, l->y, l->w, l->h);
+		return;
+	}
+	// Wrapped inline boxes may overlap (padding, mixed font heights).
+	// XOR each covered pixel only once, including on deselection.
+	for (int y = p->y; y < p->y + p->h; ++y) {
+		int left = p->x + p->w, right = p->x;
+		if (y >= l->y && y < l->y + l->h) {
+			left = l->x;
+			right = l->x + l->w;
+		}
+		for (unsigned i = 0; i < l->lines; ++i) {
+			struct fragment *f = &p->fragments[l->first + i];
+			if (y >= f->y && y < f->y + f->h) {
+				if (left > f->x)
+					left = f->x;
+				if (right < f->x + f->w)
+					right = f->x + f->w;
+			}
+		}
+		if (left < right)
+			invert(p, left, y, right - left, 1);
 	}
 }
 // Include wrapped lines when revealing a link near the edge of the viewport.
@@ -837,9 +925,35 @@ static bool earlier(struct link *a, struct link *b) {
 		return a->x < b->x;
 	return a < b;
 }
+static bool intersects(struct page *p, int x, int y, int w, int h) {
+	return w > 0 && h > 0 && x < p->x + p->w && x + w > p->x &&
+	        y < p->y + p->h && y + h > p->y;
+}
+static bool visible(struct page *p, struct link *l) {
+	if (intersects(p, l->x, l->y, l->w, l->h))
+		return true;
+	for (unsigned i = 0; i < l->lines; i++) {
+		struct fragment *f = &p->fragments[l->first + i];
+		if (intersects(p, f->x, f->y, f->w, f->h))
+			return true;
+	}
+	return false;
+}
 static void vertical(struct page *p, int dy) {
 	bool down = dy > 0;
 	struct link *current = p->focus >= 0 ? &p->links[p->focus] : NULL, *best = NULL;
+	if (p->fit && (!current || !visible(p, current))) {
+		for (int i = 0; i < p->count; i++) {
+			struct link *l = &p->links[i];
+			if (visible(p, l) && (!best || earlier(l, best)))
+				best = l;
+		}
+		if (best) {
+			p->focus = best - p->links;
+			return;
+		}
+		current = NULL;
+	}
 	for (int i = 0; i < p->count; i++) {
 		struct link *l = &p->links[i];
 		if (l == current || l->w <= 0 || l->h <= 0 || l->x >= p->x + p->w || l->x + l->w <= p->x)
@@ -876,7 +990,8 @@ static void move_selection(struct page *p, enum command cmd, int dx, int dy) {
 				p->y = bottom - l->y > p->h ? l->y : bottom - p->h;
 		}
 	} else if (cmd == MOVE) {
-		p->focus = -1;
+		if (!p->fit || abs(dy) != p->h)
+			p->focus = -1;
 		p->x += dx;
 		p->y += dy;
 	}
@@ -948,13 +1063,13 @@ static void paint(struct page *p) {
 	}
 	if (p->cmd == STEP && p->focus >= 0) {
 		struct link *l = &p->links[p->focus];
-		if (l->y + l->h <= p->y || l->y >= p->y + p->h)
+		if (!visible(p, l))
 			p->focus = -1;
 	}
-	if ((p->cmd == OPEN || p->cmd == RENDER) && p->fit && !p->script && !p->resources) {
+	if ((p->cmd == OPEN || p->cmd == RENDER || p->cmd == CLEAR) && p->fit) {
 		// Exclude the scrollbar and page border from the blank-screen check.
 		bool blank = true;
-		for (int y = 2; blank && y < p->h - 2; y++)
+		for (int y = 2; blank && y < p->h - 8; y++)
 			for (int x = 2; x < p->w - 8; x++)
 				if (p->back[y * p->w + x] != p->back[2 * p->w + 2]) {
 					blank = false;
@@ -982,6 +1097,9 @@ static void handle(struct page *p) {
 		return;
 	}
 	if (p->cmd == CLEAR_RECENT) {
+		history_trim(p, true);
+		memset(p->history, 0, sizeof(p->history));
+		p->depth = 0;
 		int err = clear_recent(&p->library);
 		status(p, "%s", err ? "Clear failed" : "History cleared");
 		printf("agave: history cleared err=%d\n", err);
@@ -991,8 +1109,11 @@ static void handle(struct page *p) {
 		save_file(p);
 		return;
 	}
-	if (p->cmd == CLEAR || p->site_data)
-		forget_assets();
+	if (p->cmd == CLEAR || p->site_data) {
+		history_trim(p, true);
+		p->cacheable = false;
+		forget_assets(&p->assets);
+	}
 	if (p->cmd == CLEAR) {
 		if (!sites_clear()) {
 			status(p, "Could not clear data");
@@ -1030,7 +1151,7 @@ static void handle(struct page *p) {
 			p->submitting = true;
 			p->form_ready = false;
 			p->form_rejected = false;
-			ag_activate(index, p->dy == 1 ? p->input : NULL, p->dy == 2);
+			ag_activate(index, p->dy == 1 ? p->input : NULL, p->dy == 2, p->dy - 3);
 			p->submitting = false;
 			memset(p->input, 0, sizeof(p->input));
 		} else {
@@ -1156,6 +1277,14 @@ static void handle(struct page *p) {
 		macross_view_reflow(view);
 		status(p, "Finding links");
 		p->y = p->main_y = ag_links(view, p->fit ? p->h : 0);
+		if (p->cmd == OPEN && p->restored) {
+			// Only reuse a selection on the same cached response.
+			struct back_entry *last = &p->history[p->depth];
+			p->x = last->x;
+			p->y = last->y;
+			if (last->focus >= 0 && last->focus < p->count)
+				p->focus = last->focus;
+		}
 		status(p, "Drawing page");
 		p->ticks = p->script && strcmp(p->address, HOME) ? 30 : 0;
 	}
@@ -1182,7 +1311,8 @@ static void *worker(void *arg) {
 	}
 	pthread_mutex_unlock(&p->lock);
 	clear_view(p);
-	forget_assets();
+	forget_assets(&p->assets);
+	history_trim(p, true);
 	sites_session_end();
 	free(p->html);
 	free(p->back);

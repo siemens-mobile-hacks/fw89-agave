@@ -11,6 +11,9 @@ void *ag_calloc(size_t, size_t);
 void *ag_realloc(void *, size_t);
 size_t ag_size(void *);
 
+bool release_cached_page(void) {
+	return false;
+}
 static void stress(void) {
 	unsigned char *slots[128] = {0};
 	size_t sizes[128] = {0};

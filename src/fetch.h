@@ -58,7 +58,7 @@ struct fetch_result {
 	uint32_t content_length; /* the header's value, 0 for none */
 	bool chunked, has_length, bad_length, attachment, offer;
 	char saved[OUTPUT_MAX];
-	bool gzip, unsupported, shortened;
+	bool gzip, unsupported, shortened, no_store;
 	bool truncated;    /* page limit or incomplete HTTP framing */
 	bool interrupted;  /* only for a top-level GET of HTML with a lost connection */
 	bool no_body;      /* 1xx, 204, 304 or a HEAD-like answer: nothing to read */

@@ -372,6 +372,8 @@ static void parse_headers(struct fetch_result *res, char *buf, size_t header_len
 				if (iequals(line, name_n, "set-cookie") && res->cookie_count < 4 &&
 				        strlen(value) < COOKIE_MAX) {
 					strcpy(res->cookies[res->cookie_count++], value);
+				} else if (iequals(line, name_n, "cache-control")) {
+					res->no_store |= ifind(value, "no-store") || ifind(value, "no-cache");
 				} else if (iequals(line, name_n, "content-range")) {
 					if (*res->range || strlen(value) >= sizeof(res->range))
 						res->bad_length = true;
@@ -899,18 +901,18 @@ fetch *fetch_start(const struct url *u, const char *post, const char *cookies, e
 		snprintf(headers, sizeof(headers),
 		        "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %u\r\n",
 		        (unsigned)strlen(post));
-	// Let the HTTPS page reader finish the final TLS record before closing
+	// Let the HTTPS reader finish the final TLS record before closing
 	// the socket. Content-Length or the final chunk ends a framed reply.
 	int bytes = snprintf(f->request, sizeof(f->request),
 	        "%s %s HTTP/1.1\r\n"
 	        "Host: %s%s%s\r\n"
-	        "User-Agent: FW89-Agave/1.11\r\n"
+	        "User-Agent: FW89-Agave/1.13\r\n"
 	        "Accept: text/html, text/plain;q=0.9, */*;q=0.5\r\n"
 	        "Accept-Encoding: %s\r\n"
 	        "%s%s%s%sConnection: %s\r\n\r\n%s",
 	        post ? "POST" : "GET", u->path, u->host, u->port[0] ? ":" : "", u->port,
 	        save ? "identity" : "gzip", headers, *cookies ? "Cookie: " : "", cookies,
-	        *cookies ? "\r\n" : "", f->page && u->https ? "keep-alive" : "close", post ? post : "");
+	        *cookies ? "\r\n" : "", !save && !post && u->https ? "keep-alive" : "close", post ? post : "");
 	if (bytes < 0 || (size_t)bytes >= sizeof(f->request)) {
 		free(f);
 		*err = -E2BIG;

@@ -21,7 +21,7 @@ shot("styles")
 step("9", r"agave: image 36x12[\s\S]*?agave: image 36x12[\s\S]*?agave: paint .*js=0")
 time.sleep(.6)
 shot("reflow")
-for label, count in (("hidden", 2), ("shown", 2), ("unstyled", 3)):
+for label, count in (("hidden", 3), ("shown", 3), ("unstyled", 4)):
     for key in ["f1"] + ["up"] * count:
         emu("key", key + ":100")
         time.sleep(.4)

@@ -122,11 +122,13 @@ extern "C" void ag_limit() {
 #include "InlineFlowBox.h"
 #include "HTMLInputElement.h"
 #include "HTMLSelectElement.h"
+#include "HTMLOptionElement.h"
 #include "HTMLTextAreaElement.h"
 #include "HTMLFormElement.h"
 #include "HTMLButtonElement.h"
 
 extern "C" int page_control(const char *, const char *, int, int, int, int, int);
+extern "C" bool page_choice(int, unsigned, const char *, bool);
 static HTMLGenericFormElement *controls[192];
 
 static Element *linked_image(Node *a) {
@@ -242,6 +244,8 @@ static void collect(Document *doc, Node *start, Node *end) {
 				label = field->name();
 				if (label.isEmpty())
 					label = field->type();
+			} else if (field->type() == "checkbox" || field->type() == "radio") {
+				label = String(field->checked() ? "[x] " : "[ ] ") + field->name();
 			} else if (field->isTextButton())
 				label = field->value();
 			else
@@ -252,7 +256,17 @@ static void collect(Document *doc, Node *start, Node *end) {
 			value = field->value();
 			label = field->name();
 		} else if (n->hasTagName(HTMLNames::selectTag)) {
-			label = static_cast<HTMLSelectElement *>(n)->value();
+			auto select = static_cast<HTMLSelectElement *>(n);
+			kind = 4;
+			label = select->name();
+			int selected = select->selectedIndex();
+			if (selected >= 0) {
+				auto option = static_cast<HTMLOptionElement *>(select->item(selected));
+				if (option)
+					label = option->text();
+			}
+			if (label.isEmpty())
+				label = "Select";
 		} else if (n->hasTagName(HTMLNames::buttonTag))
 			label = n->textContent();
 		else
@@ -266,12 +280,26 @@ static void collect(Document *doc, Node *start, Node *end) {
 		int index = page_control(label.utf8().data(), value.utf8().data(), kind, r.x(), r.y(),
 		        r.width(), r.height());
 		if (index >= 0) {
+			if (kind == 4) {
+				auto select = static_cast<HTMLSelectElement *>(c);
+				const auto &items = select->listItems();
+				unsigned optionIndex = 0;
+				for (unsigned j = 0; j < items.size(); ++j) {
+					if (!items[j]->hasTagName(HTMLNames::optionTag))
+						continue;
+					auto option = static_cast<HTMLOptionElement *>(items[j]);
+					if (!option->disabled() && !page_choice(index, optionIndex,
+					            option->text().utf8().data(), option->selected()))
+						break;
+					++optionIndex;
+				}
+			}
 			controls[index] = c;
 			c->ref();
 		}
 	}
 }
-extern "C" void ag_activate(int index, const char *text, bool submit) {
+extern "C" void ag_activate(int index, const char *text, bool submit, int choice) {
 	auto c = controls[index];
 	if (!c || !c->inDocument() || c->disabled())
 		return;
@@ -289,8 +317,18 @@ extern "C" void ag_activate(int index, const char *text, bool submit) {
 		c->onChange();
 	} else if (c->hasTagName(HTMLNames::selectTag)) {
 		auto s = static_cast<HTMLSelectElement *>(c);
-		if (s->length())
-			s->setSelectedIndex((s->selectedIndex() + 1) % s->length(), true, true);
+		if (choice < 0 || unsigned(choice) >= s->length())
+			return;
+		auto option = static_cast<HTMLOptionElement *>(s->item(choice));
+		if (!option || option->disabled())
+			return;
+		if (s->multiple()) {
+			option->setSelectedState(!option->selected());
+			s->onChange();
+		} else if (choice != s->selectedIndex()) {
+			s->setSelectedIndex(choice, true, false);
+			s->onChange();
+		}
 	} else
 		c->click();
 }

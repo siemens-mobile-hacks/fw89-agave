@@ -181,3 +181,51 @@ api = Path(sys.argv[1]) / "picasso/src/picasso_font_api.cpp"
 if '#include "phone_font.h"' not in api.read_text():
     with api.open("a") as f:
         f.write('\n#include "phone_font.h"\n')
+
+# Reserve a small box even when an image has no intrinsic dimensions yet.
+# The normal imageChanged callback recalculates layout on completion.
+for dimension, pixels in (("Width", 18), ("Height", 12)):
+    hook("rendering/RenderImage.cpp", f"int RenderImage::calcReplaced{dimension}() const\n{{",
+         f"// FW89 pending image {dimension}",
+         f"    if (m_cachedImage && !m_cachedImage->isLoaded() && !m_cachedImage->errorOccurred() && !m_cachedImage->canRender(1)) return {pixels};")
+
+hook("rendering/RenderImage.cpp", "    int topPad = paddingTop();",
+     "// FW89 pending image indicator",
+     """    if (m_cachedImage && !m_cachedImage->isLoaded() && !m_cachedImage->errorOccurred() && !m_cachedImage->canRender(1)) {
+        int x = tx + leftBorder + leftPad, y = ty + topBorder + topPad;
+        context->save();
+        context->setStrokeStyle(SolidStroke);
+        context->setStrokeColor(Color(0x78, 0x86, 0x96));
+        context->setFillColor(Color(0xee, 0xf2, 0xf6));
+        context->drawRect(IntRect(x, y, 18, 12));
+        for (int i = 4; i <= 12; i += 4)
+            context->fillRect(IntRect(x + i, y + 5, 2, 2), Color(0x38, 0x48, 0x58));
+        context->restore();
+        return;
+    }""")
+
+# Fitted pages have no horizontal navigation. A horizontal scrollbar would also
+# become part of the document pixels reused by the vertical scroll cache.
+hook("../webview/ScrollViewMC.cpp", "ScrollbarMode hScroll = m_data->m_hScrollbarMode;",
+     'extern "C" bool ag_fit_width(void);',
+     '    if (!parent() && ag_fit_width()) hScroll = ScrollbarAlwaysOff;')
+
+# Common opaque backgrounds and link underlines don't need a vector path.
+hook(ps + "GraphicsContextPS.cpp",
+     "static inline void fillRectSourceOver(ps_context* gc, const FloatRect& rect, const Color& col)\n{",
+     'extern "C" bool ag_solid(void *, float, float, float, float, unsigned);',
+     """    if (col.alpha() == 255 && ag_solid(gc, rect.x(), rect.y(), rect.width(), rect.height(), col.rgb()))
+        return;""")
+hook(ps + "GraphicsContextPS.cpp", "    StrokeStyle savedStrokeStyle = strokeStyle();",
+     "// FW89 fast underline",
+     """    if (strokeThickness() <= 1 && strokeColor().alpha() == 255 &&
+        ag_solid(m_data->context, point.x(), point.y(), width, 1, strokeColor().rgb()))
+        return;""")
+
+# A form's synchronous change handler can assign document.location.
+# Route a top-level navigation through the same origin checks as a form GET.
+hook("loader/FrameLoader.cpp",
+     "void FrameLoader::scheduleLocationChange(const String& url, const String& referrer, bool lockHistory, bool wasUserGesture)\n{",
+     'extern "C" bool page_location(const char*);',
+     """    if (!m_frame->tree()->parent() && page_location(completeURL(url).url().utf8().data()))
+        return;""")
