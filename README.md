@@ -2,7 +2,7 @@
 
 Agave as an installable FW89 keypad browser. It connects directly over HTTP or HTTPS. Rendering, text extraction, image decoding and optional JavaScript all run on the phone.
 
-**agave.pkg89** installs Agave 1.14 with QuickJS. **Requires FW89 with the SDK 0.74 glyph API** from branch `fw89-agave-sdk` or the matching patch in the bundle. Older firmware cannot load this package.
+**agave.pkg89** installs Agave 1.15 with QuickJS. **Requires FW89 with the SDK 0.74 glyph API** from branch `fw89-agave-sdk` or the matching patch in the bundle. Older firmware cannot load this package.
 
 In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
 
@@ -46,7 +46,7 @@ The strip above the softkeys shows the current step from host lookup and TLS thr
 
 For HTTPS pages and inline resources, Agave requests HTTP keep-alive and closes its socket when it reaches the declared length or final chunk. It opens a fresh connection for each request. For a top-level HTML GET interrupted after the body starts, Agave retries once on a new connection. A successful retry replaces the whole document. The two responses may differ, so Agave never joins them. After a 200 page body starts, the idle limit is 20 seconds. Incoming TLS bytes count even within an unfinished record. A second interruption can leave a usable prefix. Agave displays that text and links under **Partial: disconnected**, with no scripts or graphic rendering. It rejects invalid gzip checksums. Partial text recovery excludes POSTs, background resources and file transfers.
 
-If a page request fails, Agave keeps a scrollable error screen open with the reason, last step and requested address. **Back** restores the previous view without fetching it again. **Retry** repeats the request. After a failed POST, Agave leaves Retry unavailable to avoid duplicating a submission. **Stop** cancels loading without showing a connection error. If an HTTP error includes a readable page, Agave displays the server's page and includes its HTTP code in the title.
+If a page request fails, Agave keeps a scrollable error screen open with the reason, last step and requested address. Choose **Options → Edit address** or press **0** to correct the attempted address. The editor keeps the whole URL. **Back** restores the previous view without fetching it again. **Options → Retry** or **Center** repeats the request. After a failed POST, Agave leaves Retry unavailable to avoid duplicating a submission. **Stop** cancels loading without showing a connection error. If an HTTP error includes a readable page, Agave displays the server's page and includes its HTTP code in the title.
 
 ### Files and images
 
@@ -57,7 +57,7 @@ The left softkey opens Options. The default destination for downloads and saved 
 * **Images** lists up to 32 HTTP(S) image references in the downloaded markup. Choose one to fetch it explicitly and preview its first frame at screen size. **Save image** stores the original file bytes, including the other frames, without rescaling. Direct HTTP(S) image URLs also open in the viewer. Back returns to the previous page. Choose **Show page images** to restore inline images if you disabled them.
 * The **Download** screen shows the destination filename, received size and average speed. If the server reports the size, Agave shows a progress bar, percentage and estimated time remaining. For unknown sizes, an animated bar above the softkeys shows activity. Press **Hide** to browse while the transfer continues.
 * In **Save to**, press Centre for the default **Downloads** folder, or open the phone or a mounted card, enter or create a folder and press **Save**. The destination applies to this transfer. Saving an already open page or image still uses the default folder.
-* **Options → Downloads** shows up to six transfers. Press Up twice from Address to reach it. Open a row and press **Options** to pause, resume, retry or cancel. Only one file transfers at a time alongside browsing. Pausing a file frees the download slot for another queued file. Once the list fills, new transfers reuse finished entries without removing saved files.
+* **Options → Downloads** shows up to six transfers. Press Up twice from Edit address to reach it. Open a row and press **Options** to pause, resume, retry or cancel. Only one file transfers at a time alongside browsing. Pausing a file frees the download slot for another queued file. Once the list fills, new transfers reuse finished entries without removing saved files.
 * Resume sends a byte range from the last successful write and includes an If-Range validator when a strong ETag or Last-Modified is available. Agave checks the returned range and total before appending. Without a validator it cannot detect a same-size change on the server. A full response restarts from zero. A rejected range (416) retries as a full request. Servers that insist on gzip also restart from zero. Cancellation discards the temporary file. The queue and partial transfers live only while Agave is running. Closing Agave discards unfinished work.
 * When site data is enabled, a download uses the cookies for its initial URL at selection time. Agave drops that snapshot on redirects and when you block or clear site data. File transfers do not update the page cookie store.
 * Downloads request identity encoding and stream through a bounded receive buffer to a temporary file. Agave commits the completed file after checking the transfer framing. Free phone storage and the filesystem limit file size. Responses that insist on gzip use the bounded page decoder. Truncated or shortened downloads are rejected. Image preview also uses the 384 KiB page limit. Choose **Download link** for larger pictures.
@@ -122,7 +122,7 @@ The archive also includes the 1.10 timing logs, reference repaints and screensho
 
 Use FW89 branch `fw89-agave-sdk` at `933e8976180c1d1b40b4a2a74e4acaaa94c14e2c`. Alternatively, start at main `d81a7264817470e04099bbc99b198f6b27d1f29c` and run `git apply /path/to/FW89-glyph.patch` in FW89. The GPRS fix is already upstream. Build the firmware and SDK together for the target board.
 
-Agave 1.14 was built and tested with SDK 0.76, Linux, GNU Make, Bash, Python 3.12+, CMake, Ninja, curl, GNU binutils, arm-none-eabi GCC/G++ 14.2.1 and newlib. Host checks also use the zlib development headers and library. Start in the FW89 checkout with its documented environment and your own board inputs configured.
+Agave 1.15 was built and tested with SDK 0.76, Linux, GNU Make, Bash, Python 3.12+, CMake, Ninja, curl, GNU binutils, arm-none-eabi GCC/G++ 14.2.1 and newlib. Host checks also use the zlib development headers and library. Start in the FW89 checkout with its documented environment and your own board inputs configured.
 
 ```sh
 .venv/bin/python tools/fw89.py build --board el71 --board s75 --debug -j8

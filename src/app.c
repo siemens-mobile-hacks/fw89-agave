@@ -19,6 +19,7 @@ enum list_type {
 // Declaration order sets the row order in each menu.
 enum action {
 	OPT_ADDRESS,
+	OPT_RETRY,
 	OPT_FULLSCREEN,
 	OPT_LAYOUT,
 	OPT_TEXT,
@@ -88,7 +89,7 @@ static void build(fw89_screen *s) {
 	if (u->failed) {
 		fw89_title(s, "Page load failed");
 		fw89_textview(s, p->error);
-		fw89_softkeys(s, p->failed_post ? NULL : "Retry", 0, "Back");
+		fw89_softkeys(s, "Options", 0, "Back");
 		return;
 	}
 	fw89_title_data(s, u->loading ? "Agave" : u->caption);
@@ -340,8 +341,9 @@ static bool entered(fw89_screen *s, const char *text, const char **why) {
 	return true;
 }
 static void edit(struct ui *u) {
+	const char *address = u->failed ? u->p->requested : u->current;
 	struct fw89_editor_def def = {.title = "Address",
-	        .text = !strcmp(u->current, HOME) ? "https://" : u->current,
+	        .text = !strcmp(address, HOME) ? "https://" : address,
 	        .ext = "",
 	        .max = URL_MAX,
 	        .done = entered};
@@ -595,6 +597,10 @@ static void option(fw89_screen *s, enum action i) {
 		case OPT_ADDRESS:
 			edit(u);
 			return;
+		case OPT_RETRY:
+			if (u->failed && !p->failed_post)
+				submit(u, OPEN, 0, 0);
+			return;
 		case OPT_LINKS:
 			show_links(u);
 			return;
@@ -720,7 +726,12 @@ static void show_menu(fw89_screen *s, bool settings) {
 	bool home = !strcmp(u->current, HOME);
 	bool layout = !p->raw && !p->shortened;
 	const char *labels[OPT_COUNT] = {0};
-	if (settings) {
+	if (!settings)
+		labels[OPT_ADDRESS] = "Edit address";
+	if (u->failed) {
+		if (!p->failed_post)
+			labels[OPT_RETRY] = "Retry";
+	} else if (settings) {
 		labels[OPT_SCRIPT] = p->script ? "Disable JavaScript" : "Enable JavaScript";
 		labels[OPT_REQUESTS] = p->resources ? "Block JS requests" : "Allow JS requests";
 		labels[OPT_INLINE] = p->inline_images ? "Hide page images" : "Show page images";
@@ -731,7 +742,6 @@ static void show_menu(fw89_screen *s, bool settings) {
 		if (p->depth || p->library.recent.count)
 			labels[OPT_CLEAR_HISTORY] = "Clear history";
 	} else {
-		labels[OPT_ADDRESS] = "Address";
 		labels[OPT_FULLSCREEN] = u->fullscreen ? "Exit fullscreen" : "Fullscreen";
 		if (!home) {
 			if (layout)
@@ -800,15 +810,22 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 			p->cancel = true;
 		return r != FW89_ROLE_END && r != FW89_ROLE_APP_SWITCHER;
 	}
+	if (k->type == FW89_KEY_PRESS && r == FW89_ROLE_SOFT_LEFT) {
+		show_menu(s, false);
+		return true;
+	}
 	if (u->failed) {
 		if (k->type == FW89_KEY_PRESS && r == FW89_ROLE_SOFT_RIGHT) {
 			u->failed = false;
 			fw89_screen_rebuild(s);
 			return true;
 		}
-		if (k->type == FW89_KEY_PRESS && !p->failed_post &&
-		        (r == FW89_ROLE_SOFT_LEFT || r == FW89_ROLE_CENTER)) {
-			submit(u, OPEN, 0, 0);
+		if (k->type == FW89_KEY_PRESS && d == 0) {
+			edit(u);
+			return true;
+		}
+		if (k->type == FW89_KEY_PRESS && r == FW89_ROLE_CENTER && !p->failed_post) {
+			option(s, OPT_RETRY);
 			return true;
 		}
 		return false; // The text view handles scrolling through long addresses.
@@ -846,10 +863,6 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 				return true;
 			}
 			open_page(u, p->history[p->depth - 1].address, POP);
-			return true;
-		}
-		if (r == FW89_ROLE_SOFT_LEFT) {
-			show_menu(s, false);
 			return true;
 		}
 		if (r == FW89_ROLE_CENTER) {
@@ -982,5 +995,5 @@ const struct fw89_app_def agave_app = {.id = "agave",
         .pause = pause_app,
         .resume = resume_app,
         .open = launch};
-FW89_UI_APP("agave", "1.14", agave_app);
+FW89_UI_APP("agave", "1.15", agave_app);
 FW89_TITLE("Agave");
