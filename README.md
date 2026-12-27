@@ -2,7 +2,7 @@
 
 Agave as an installable FW89 keypad browser. It connects directly over HTTP or HTTPS. Rendering, text extraction, image decoding and optional JavaScript all run on the phone.
 
-**agave.pkg89** installs Agave 1.15 with QuickJS. **Requires FW89 with the SDK 0.74 glyph API** from branch `fw89-agave-sdk` or the matching patch in the bundle. Older firmware cannot load this package.
+**agave.pkg89** installs Agave 1.16 with QuickJS. **Requires FW89 with the SDK 0.74 glyph API** from branch `fw89-agave-sdk` or the matching patch in the bundle. Older firmware cannot load this package.
 
 In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
 
@@ -12,9 +12,9 @@ In Files, open the package and select **Install**, then confirm. Open Agave from
 | --- | --- |
 | 0 | Edit the address. A new address starts with `https://` so the first typed letter is lowercase. |
 | 1 | Open Download link with the focused link highlighted. |
-| Up / Down | Select nearby links and form controls in visual order. In Fit width, either key selects the first visible link if the selection is off screen. Scroll by 36 pixels through gaps. |
-| Left / Right | In Fit width, scroll one full screen up / down without changing selection. In Original layout, pan horizontally. |
-| 2 / 8 | Previous / next screen, or previous / next text chunk in the reader. |
+| Up / Down | In the text reader, scroll three lines. In graphics mode, select nearby links and form controls in visual order. In Fit width, either key selects the first visible link if the selection is off screen. Scroll by 36 pixels through gaps. |
+| Left / Right | In the text reader, move one screen up / down. In Fit width graphics, scroll one full screen without changing selection. In Original layout graphics, pan horizontally. |
+| 2 / 8 | Previous / next screen. The text reader keeps one line visible between screens. |
 | 3 | Submit the form containing the focused field. |
 | 4 / 6 | Previous / next link or form control in graphics mode. |
 | Center | Open the selected item, edit a field, open a dropdown list or press a button. With no selection, show the link list. |
@@ -28,11 +28,11 @@ In Files, open the package and select **Install**, then confirm. Open Agave from
 
 **Options → Settings** groups JavaScript, JS requests, page images, stylesheets, site data and privacy controls. **Clear all cookies** asks for confirmation, then removes session and saved cookies for every site, including copies held for queued downloads. It keeps local storage, bookmarks, history and your site data preference. Sites can set new cookies if you leave site data enabled.
 
-Fit width is on by default. Choose **Options → Original layout** or **Options → Fit width** to switch. If the main landmark starts a screen or more below the top, Agave scrolls to it and lists its links first. Scroll up to reach the header. It stacks table cells, wraps long strings, removes fixed widths and disables sideways navigation. If the result still exceeds the panel width, Agave uses the native text reader. Original layout restores the site's dimensions. Both modes cap CSS font sizes before layout at 16 px on EL71 and 13 px on S75. In Fit width, an image-only link with an unavailable bitmap shows its alt text or [Image]. The highlight follows each wrapped line. Changing rendering options rebuilds the document and can rerun enabled scripts.
+Fit width is on by default. Choose **Options → Original layout** or **Options → Fit width** to switch. If the main landmark starts a screen or more below the top, Agave scrolls to it and lists its links first. Scroll up to reach the header. It stacks table cells, wraps long strings, removes fixed widths and disables sideways navigation. If the result still exceeds the panel width, Agave uses the text reader. Original layout restores the site's dimensions. Both modes cap CSS font sizes before layout at 16 px on EL71 and 13 px on S75. In Fit width, an image-only link with an unavailable bitmap shows its alt text or [Image]. The highlight follows each wrapped line. Changing rendering options rebuilds the document and can rerun enabled scripts.
 
 Page text uses FW89's built-in caption and body fonts, regular and strong. Agave uses the same glyph advances for wrapping and painting. It no longer embeds a TTF or links FreeType. CSS font sizes map to these two sizes. There are no custom faces, italic outlines or optional font packs in graphical mode. Characters outside the system face use a replacement glyph or question mark. Picasso still paints the rest of the page. When images above the main section load late, Agave keeps the main content or the focused link in view.
 
-With Fit width, scripts off and JS requests off, Agave removes inline scripts, templates, SVG and large inline stylesheets from the rendering copy of pages of at least 8 KiB. In Fit width, a blank initial viewport triggers text mode even with JavaScript on. Pages that depend on JavaScript modules may show only a title and a fallback message. Automatic text starts at the main landmark where available. Press 7 to see the full retained text and again to restore the automatic choice. A title alone may be all the site supplies.
+With Fit width, scripts off and JS requests off, Agave removes inline scripts, templates, SVG and large inline stylesheets from the rendering copy of pages of at least 8 KiB. In Fit width, a blank initial viewport triggers text mode even with JavaScript on. Pages that depend on JavaScript modules may show only a title and a fallback message. Automatic text starts at the main landmark where available. The reader shows how far you’ve read as a percentage of the text in the title bar. Press 7 to see the full retained text and again to restore the automatic choice. A title alone may be all the site supplies.
 
 **JavaScript starts on** each time you launch Agave. Choose **Settings → Disable JavaScript** or press **9** to turn it off for the session. Choose **Settings → Enable JavaScript** or press **9** again to restore it. External scripts and requests made by scripts require **Allow JS requests**. Site data starts off.
 
@@ -122,7 +122,7 @@ The archive also includes the 1.10 timing logs, reference repaints and screensho
 
 Use FW89 branch `fw89-agave-sdk` at `933e8976180c1d1b40b4a2a74e4acaaa94c14e2c`. Alternatively, start at main `d81a7264817470e04099bbc99b198f6b27d1f29c` and run `git apply /path/to/FW89-glyph.patch` in FW89. The GPRS fix is already upstream. Build the firmware and SDK together for the target board.
 
-Agave 1.15 was built and tested with SDK 0.76, Linux, GNU Make, Bash, Python 3.12+, CMake, Ninja, curl, GNU binutils, arm-none-eabi GCC/G++ 14.2.1 and newlib. Host checks also use the zlib development headers and library. Start in the FW89 checkout with its documented environment and your own board inputs configured.
+Agave 1.16 was built and tested with SDK 0.76, Linux, GNU Make, Bash, Python 3.12+, CMake, Ninja, curl, GNU binutils, arm-none-eabi GCC/G++ 14.2.1 and newlib. Host checks also use the zlib development headers and library. Start in the FW89 checkout with its documented environment and your own board inputs configured.
 
 ```sh
 .venv/bin/python tools/fw89.py build --board el71 --board s75 --debug -j8

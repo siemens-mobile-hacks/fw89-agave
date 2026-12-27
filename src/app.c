@@ -6,6 +6,7 @@
 #include <string.h>
 #include "browser.h"
 #include "downloads.h"
+#include "reader.h"
 #ifdef AGAVE_LIVE_TEST
 #include "../test/live.h"
 #endif
@@ -74,8 +75,7 @@ struct ui {
 	struct fw89_key queued;
 	char current[URL_MAX + 1], caption[96], pending[URL_MAX + 1];
 	uint16_t *pixels;
-	size_t start, end;
-	char chunk[4097];
+	struct reader reader;
 };
 static struct ui *state(fw89_screen *s) {
 	return fw89_app_data(fw89_screen_app(s));
@@ -103,16 +103,28 @@ static void build(fw89_screen *s) {
 		else {
 			fw89_el box = fw89_el_box(s, root, FW89_EL_FILL | FW89_EL_GROW, FW89_GAP_0);
 			fw89_el text = fw89_el_text(s, box, FW89_EL_WRAP, FW89_TEXT_BODY, FW89_C_TEXT,
-			        u->reading ? u->chunk : "Agave");
+			        u->reading ? u->reader.page : "Agave");
 			fw89_el_set_lines(s, text, h / fw89_text_line(FW89_TEXT_BODY) - 1);
 		}
 		u->stage = fw89_el_text(
 		        s, root, FW89_EL_CENTER | FW89_EL_COMPACT, FW89_TEXT_CAPTION, FW89_C_TEXT, u->step);
 		meter_build(s, &u->meter);
 		meter_update(s, &u->meter, 0, 0);
-	} else if (u->reading)
-		fw89_textview(s, u->chunk);
-	else if (u->pixels)
+	} else if (u->reading) {
+		int h;
+		fw89_screen_style(s, u->fullscreen ? FW89_SCREEN_FULLSCREEN : 0);
+		fw89_panel_area(s, NULL, &h);
+		struct reader *r = &u->reader;
+		reader_layout(r, p->text, h);
+		if (!u->fullscreen && (r->top || r->end < r->length)) {
+			char percent[8];
+			snprintf(percent, sizeof(percent), "%u%%", (unsigned)(100 * r->end / r->length));
+			fw89_title_pill(s, percent);
+		}
+		fw89_el text = fw89_el_text(s, fw89_panel(s, FW89_GAP_0), FW89_EL_WRAP, FW89_TEXT_CAPTION,
+		        FW89_C_TEXT2, r->page);
+		fw89_el_set_lines(s, text, r->rows);
+	} else if (u->pixels)
 		u->image = fw89_el_image(s, fw89_panel(s, FW89_GAP_0), 0, u->pixels, p->w, p->h, p->w);
 	else
 		fw89_empty(s, FW89_ICON_GLOBE, "Agave", NULL);
@@ -120,19 +132,6 @@ static void build(fw89_screen *s) {
 	        u->busy    ? "Stop"
 	        : p->depth ? "Back"
 	                   : "Exit");
-}
-static void chunk(struct ui *u, size_t start) {
-	const char *t = u->p->text;
-	size_t n = strnlen(t + start, 4097);
-	if (n > 4096) {
-		n = 4096;
-		while (n && ((unsigned char)t[start + n] & 192) == 128)
-			n--;
-	}
-	u->start = start;
-	u->end = start + n;
-	memcpy(u->chunk, t + start, n);
-	u->chunk[n] = 0;
 }
 static void poll_page(void *);
 static void quick_poll(void *ctx) {
@@ -274,7 +273,7 @@ static void poll_page(void *ctx) {
 		if (!u->failed && !u->clearing_cookies) {
 			u->reading = p->text != NULL;
 			if (u->reading)
-				chunk(u, 0);
+				reader_open(&u->reader, p->text, p->w - 2 * fw89_ui_size(FW89_SIZE_PAD));
 			else if (!same_frame)
 				memcpy(u->pixels, p->back, p->w * p->h * 2);
 		}
@@ -889,16 +888,13 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 	if (p->picture)
 		return false;
 	if (u->reading) {
-		if (d == 8 && p->text[u->end])
-			chunk(u, u->end);
-		else if (d == 2 && u->start) {
-			size_t pos = u->start > 4096 ? u->start - 4096 : 0;
-			while (((unsigned char)p->text[pos] & 192) == 128)
-				pos++;
-			chunk(u, pos);
-		} else
+		bool up = r == FW89_ROLE_UP || r == FW89_ROLE_LEFT || d == 2 || d == 3;
+		bool down = r == FW89_ROLE_DOWN || r == FW89_ROLE_RIGHT || d == 8;
+		if (!up && !down)
 			return false;
-		fw89_screen_rebuild(s);
+		bool page = r != FW89_ROLE_UP && r != FW89_ROLE_DOWN;
+		if (reader_move(&u->reader, p->text, up ? -1 : 1, page))
+			fw89_screen_rebuild(s);
 		return true;
 	}
 	if (p->fit && (r == FW89_ROLE_LEFT || r == FW89_ROLE_RIGHT)) {
@@ -995,5 +991,5 @@ const struct fw89_app_def agave_app = {.id = "agave",
         .pause = pause_app,
         .resume = resume_app,
         .open = launch};
-FW89_UI_APP("agave", "1.15", agave_app);
+FW89_UI_APP("agave", "1.16", agave_app);
 FW89_TITLE("Agave");
