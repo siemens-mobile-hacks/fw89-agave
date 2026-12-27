@@ -92,7 +92,7 @@ static void build(fw89_screen *s) {
 		fw89_softkeys(s, "Options", 0, "Back");
 		return;
 	}
-	fw89_title_data(s, u->loading ? "Agave" : u->caption);
+	fw89_title_data(s, u->loading ? "Agave Browser" : u->caption);
 	if (!p->w)
 		fw89_panel_area(s, &p->w, &p->h);
 	if (u->loading) {
@@ -103,7 +103,7 @@ static void build(fw89_screen *s) {
 		else {
 			fw89_el box = fw89_el_box(s, root, FW89_EL_FILL | FW89_EL_GROW, FW89_GAP_0);
 			fw89_el text = fw89_el_text(s, box, FW89_EL_WRAP, FW89_TEXT_BODY, FW89_C_TEXT,
-			        u->reading ? u->reader.page : "Agave");
+			        u->reading ? u->reader.page : "Agave Browser");
 			fw89_el_set_lines(s, text, h / fw89_text_line(FW89_TEXT_BODY) - 1);
 		}
 		u->stage = fw89_el_text(
@@ -127,7 +127,7 @@ static void build(fw89_screen *s) {
 	} else if (u->pixels)
 		u->image = fw89_el_image(s, fw89_panel(s, FW89_GAP_0), 0, u->pixels, p->w, p->h, p->w);
 	else
-		fw89_empty(s, FW89_ICON_GLOBE, "Agave", NULL);
+		fw89_empty(s, FW89_ICON_GLOBE, "Agave Browser", NULL);
 	fw89_softkeys(s, u->busy ? NULL : "Options", u->busy ? 0 : FW89_ICON_GLOBE,
 	        u->busy    ? "Stop"
 	        : p->depth ? "Back"
@@ -565,7 +565,7 @@ static void exit_browser(fw89_screen *s) {
 		fw89_app_close(u->app);
 		return;
 	}
-	struct fw89_dialog dialog = {.title = "Close Agave?",
+	struct fw89_dialog dialog = {.title = "Close Agave Browser?",
 	        .text = "Unfinished downloads will be discarded.",
 	        .tone = FW89_TONE_WARN,
 	        .icon = FW89_ICON_WARNING,
@@ -784,7 +784,7 @@ static void show_menu(fw89_screen *s, bool settings) {
 			labels[n++] = labels[i];
 		}
 	u->overlay = true;
-	fw89_sheet(s, settings ? "Settings" : "Agave", labels, n, 0,
+	fw89_sheet(s, settings ? "Settings" : "Agave Browser", labels, n, 0,
 	        settings ? settings_option : menu_option);
 }
 static bool key(fw89_screen *s, const struct fw89_key *k) {
@@ -934,7 +934,7 @@ static int create(fw89_app *app) {
 	p->styles = p->inline_images = true;
 	p->focus = -1;
 	fw89_app_set_data(app, u);
-	strcpy(u->caption, "Agave");
+	strcpy(u->caption, "Agave Browser");
 	u->screen = fw89_screen_push(app, &screen, NULL);
 	if (!u->screen)
 		goto fail;
@@ -984,12 +984,12 @@ static void launch(fw89_app *app, const char *url) {
 		open_page(fw89_app_data(app), url, PUSH);
 }
 const struct fw89_app_def agave_app = {.id = "agave",
-        .name = "Agave",
+        .name = "Agave Browser",
         .icon = FW89_ICON_GLOBE,
         .create = create,
         .destroy = destroy,
         .pause = pause_app,
         .resume = resume_app,
         .open = launch};
-FW89_UI_APP("agave", "1.16", agave_app);
-FW89_TITLE("Agave");
+FW89_UI_APP("agave", "1.17", agave_app);
+FW89_TITLE("Agave Browser");

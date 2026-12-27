@@ -9,7 +9,7 @@ OBJ = $(addprefix $(B)/,app.o reader.o meter.o downloads.o history.o page.o libr
 FLAGS = -I$(B)/ON -I$(B)/src/include -I$(Z) -DZ_SOLO -MMD -MP -Wall
 $(OUT): $(B)/agave.elf tools/compact.py
 	python3 tools/compact.py $< $(B)/small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.16 --title Agave $(B)/small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.17 --title "Agave Browser" $(B)/small.elf
 $(B)/agave.elf: $(OBJ) $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $@ $^
 $(B)/%.o: src/%.c $(B)/renderer.o
@@ -46,7 +46,7 @@ $(B)/timed.o: src/app.c $(B)/renderer.o
 $(B)/pan.pkg89 $(B)/fixture.pkg89 $(B)/reference.pkg89: $(B)/%.pkg89: $(filter-out $(B)/app.o $(B)/page.o,$(OBJ)) $(B)/timed.o $(B)/%.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/$*.elf $^
 	python3 tools/compact.py $(B)/$*.elf $(B)/$*-small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.16 --title Agave $(B)/$*-small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.17 --title "Agave Browser" $(B)/$*-small.elf
 -include $(B)/pan.d $(B)/fixture.d $(B)/reference.d
 
 .PHONY: check
@@ -74,7 +74,7 @@ $(B)/live.o: src/app.c test/live.h $(B)/renderer.o
 $(B)/live.pkg89: $(filter-out $(B)/app.o,$(OBJ)) $(B)/live.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/live.elf $^
 	python3 tools/compact.py $(B)/live.elf $(B)/live-small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.16 --title Agave $(B)/live-small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.17 --title "Agave Browser" $(B)/live-small.elf
 -include $(B)/live.d
 
 $(B)/popular.h: test/popular.txt
@@ -84,7 +84,7 @@ $(B)/popular.o: src/app.c $(B)/popular.h $(B)/renderer.o
 $(B)/popular.pkg89: $(filter-out $(B)/app.o,$(OBJ)) $(B)/popular.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/popular.elf $^
 	python3 tools/compact.py $(B)/popular.elf $(B)/popular-small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.16 --title Agave $(B)/popular-small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.17 --title "Agave Browser" $(B)/popular-small.elf
 -include $(B)/popular.d
 
 # Saved-response tests use the normal decoder, with the page's network calls replaced.
@@ -95,5 +95,5 @@ $(B)/offline.o: test/offline.c $(B)/popular.h $(B)/renderer.o
 $(B)/offline.pkg89: $(filter-out $(B)/app.o $(B)/page.o,$(OBJ)) $(B)/popular.o $(B)/offline-page.o $(B)/offline.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/offline.elf $^
 	python3 tools/compact.py $(B)/offline.elf $(B)/offline-small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.16 --title Agave $(B)/offline-small.elf
+	$(PKG) pkg -o $@ --name agave --version 1.17 --title "Agave Browser" $(B)/offline-small.elf
 -include $(B)/offline-page.d $(B)/offline.d

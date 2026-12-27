@@ -757,7 +757,7 @@ static bool get_page(struct page *p) {
 	p->len = r.len;
 	p->origin = u;
 	strcpy(p->address, address);
-	snprintf(p->title, sizeof(p->title), "%.59s", !strcmp(address, HOME) ? "Agave" : u.host);
+	snprintf(p->title, sizeof(p->title), "%.59s", !strcmp(address, HOME) ? "Agave Browser" : u.host);
 	if (r.status >= 400)
 		snprintf(p->title, sizeof(p->title), "HTTP %d %.45s", r.status, u.host);
 	if (r.truncated)

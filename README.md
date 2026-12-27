@@ -2,9 +2,9 @@
 
 Agave as an installable FW89 keypad browser. It connects directly over HTTP or HTTPS. Rendering, text extraction, image decoding and optional JavaScript all run on the phone.
 
-**agave.pkg89** installs Agave 1.16 with QuickJS. **Requires FW89 with the SDK 0.74 glyph API** from branch `fw89-agave-sdk` or the matching patch in the bundle. Older firmware cannot load this package.
+**agave.pkg89** installs Agave Browser 1.17 with QuickJS. **Requires FW89 with the SDK 0.74 glyph API** from branch `fw89-agave-sdk` or the matching patch in the bundle. Older firmware cannot load this package.
 
-In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
+In Files, open the package and select **Install**, then confirm. Open Agave Browser from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
 
 ## Controls
 
@@ -122,7 +122,7 @@ The archive also includes the 1.10 timing logs, reference repaints and screensho
 
 Use FW89 branch `fw89-agave-sdk` at `933e8976180c1d1b40b4a2a74e4acaaa94c14e2c`. Alternatively, start at main `d81a7264817470e04099bbc99b198f6b27d1f29c` and run `git apply /path/to/FW89-glyph.patch` in FW89. The GPRS fix is already upstream. Build the firmware and SDK together for the target board.
 
-Agave 1.16 was built and tested with SDK 0.76, Linux, GNU Make, Bash, Python 3.12+, CMake, Ninja, curl, GNU binutils, arm-none-eabi GCC/G++ 14.2.1 and newlib. Host checks also use the zlib development headers and library. Start in the FW89 checkout with its documented environment and your own board inputs configured.
+Agave Browser 1.17 was built and tested with SDK 0.76, Linux, GNU Make, Bash, Python 3.12+, CMake, Ninja, curl, GNU binutils, arm-none-eabi GCC/G++ 14.2.1 and newlib. Host checks also use the zlib development headers and library. Start in the FW89 checkout with its documented environment and your own board inputs configured.
 
 ```sh
 .venv/bin/python tools/fw89.py build --board el71 --board s75 --debug -j8
@@ -137,7 +137,7 @@ The release bundle includes the upstream source subset used by the browser. To u
 
 ## Emulator
 
-With FW still exported, the following commands create a local test flash, boot it and launch Agave from Apps. They expect FW89's default app set, menu layout and emulator setup. The script reuses the named agave-el71 or agave-s75 emulator. Keep flash images private.
+With FW still exported, the following commands create a local test flash, boot it and launch Agave Browser from Apps. They expect FW89's default app set, menu layout and emulator setup. The script reuses the named agave-el71 or agave-s75 emulator. Keep flash images private.
 
 ```sh
 bash test/boot.sh el71
