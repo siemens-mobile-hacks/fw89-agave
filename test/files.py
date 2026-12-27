@@ -53,7 +53,7 @@ def saved(data, suffix):
 
 
 def menu(i, pattern, shot=None):
-    keys = "up " * (22 - i) if i > 9 else "down " * i
+    keys = "up " * -i if i < 0 else "down " * i
     step("f1 " + keys + "kp_enter", pattern, shot)
 
 
@@ -69,7 +69,7 @@ if os.getenv("AGAVE_QUEUE"):
     step("f1", "agave: download started total=16064", "active")
     step("f2", "ui: shown agave/page")
     step("6", "agave: navigation .*links=3", "browsing")
-    menu(20, "ui: shown agave/downloads", "manager")
+    menu(-2, "ui: shown agave/downloads", "manager")
     step("kp_enter", "ui: shown agave/transfer")
     paused = step("f1 kp_enter", r"agave: download Paused offset=([1-9][0-9]*)", "paused")
     step("f1 kp_enter", f"agave: resumed at {paused[1]} of 16064", "resumed")
@@ -90,7 +90,7 @@ if os.getenv("AGAVE_QUEUE"):
     step("f2", "ui: shown agave/page")
     step("6", "agave: navigation .*links=3")
     step("kp_enter", "agave: plain text", "concurrent")
-    menu(20, "ui: shown agave/downloads", "queue")
+    menu(-2, "ui: shown agave/downloads", "queue")
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         with serial.open("rb") as stream:
@@ -125,9 +125,9 @@ if os.getenv("AGAVE_PROGRESS"):
     sys.exit(0)
 
 step("kp_enter", "agave: paint .*links=3", "page")
-menu(9, "agave: bookmarks 1 err=0", "added")
-menu(12, saved(PAGES["/gallery"].encode(), "10.0.2.2.html"), "html")
-menu(13, "agave: list Download link count=3", "downloads")
+menu(6, "agave: bookmarks 1 err=0", "added")
+menu(-6, saved(PAGES["/gallery"].encode(), "10.0.2.2.html"), "html")
+menu(-5, "agave: list Download link count=3", "downloads")
 step("kp_enter kp_enter", saved(sample, "sample.bin"), "file")
 step("f2", "ui: shown agave/page")
 step("6", "agave: navigation .*links=3")
@@ -138,17 +138,17 @@ step("6", "agave: navigation .*links=3")
 step("1", "agave: list Download link count=3", "selected")
 step("kp_enter kp_enter", "agave: save failed", "failed")
 step("f2", "ui: shown agave/page")
-menu(11, "agave: list Images count=1", "images")
+menu(-7, "agave: list Images count=1", "images")
 step("kp_enter", "agave: picture 36x12 png", "picture")
-menu(12, saved(PAGES["/mark.png"], "mark.png"), "saved")
+menu(-5, saved(PAGES["/mark.png"], "mark.png"), "saved")
 step("f2", "agave: paint .*links=3")
 step("f2", "agave: paint .*links=4")
 step("f2", "program: agave unloaded")
 step("kp_enter", "agave: paint .*links=4")
-menu(10, "agave: list History count=2", "history")
+menu(3, "agave: list History count=2", "history")
 step("f2", "ui: shown agave/page")
-menu(8, "agave: list Bookmarks count=1", "bookmarks")
+menu(2, "agave: list Bookmarks count=1", "bookmarks")
 step("kp_enter", "agave: paint .*links=3")
-menu(9, "agave: bookmarks 0 err=0")
-menu(15, r"ui: shown agave/page\+dialog")
+menu(7, "agave: bookmarks 0 err=0")
+step("f1 up up up kp_enter 8", r"ui: shown agave/page\+dialog")
 step("f1", "agave: history cleared err=0")

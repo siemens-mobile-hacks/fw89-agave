@@ -22,7 +22,7 @@ step("9", r"agave: image 36x12[\s\S]*?agave: image 36x12[\s\S]*?agave: paint .*j
 time.sleep(.6)
 shot("reflow")
 for label, count in (("hidden", 3), ("shown", 3), ("unstyled", 4)):
-    for key in ["f1"] + ["up"] * count:
+    for key in ["f1", "up", "up", "up", "kp_enter"] + ["down"] * (count - 1):
         emu("key", key + ":100")
         time.sleep(.4)
     start = serial.stat().st_size

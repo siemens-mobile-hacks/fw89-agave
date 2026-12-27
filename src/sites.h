@@ -8,6 +8,7 @@
 bool sites_load(void);
 void sites_save(void);
 bool sites_clear(void);
+bool sites_clear_cookies(void);
 void sites_session_end(void);
 void sites_set(const struct url *, const char *);
 void sites_header(const struct url *, char *, size_t);

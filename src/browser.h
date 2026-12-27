@@ -13,6 +13,8 @@ enum command {
 	IDLE,
 	OPEN,
 	RENDER,
+	RESIZE,
+	CLEAR_COOKIES,
 	MOVE,
 	STEP,
 	FOCUS,

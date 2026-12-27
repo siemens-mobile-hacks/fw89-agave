@@ -83,6 +83,15 @@ void sites_session_end(void) {
 	state = NULL;
 	dirty = false;
 }
+bool sites_clear_cookies(void) {
+	if (!sites_load())
+		return false;
+	memset(state->session, 0, sizeof(state->session));
+	memset(state->disk.cookies, 0, sizeof(state->disk.cookies));
+	dirty = true;
+	sites_save();
+	return !dirty;
+}
 bool sites_clear(void) {
 	if (!sites_load())
 		return false;

@@ -16,7 +16,39 @@ enum list_type {
 	PICTURES,
 	FILES
 };
+// Declaration order sets the row order in each menu.
+enum action {
+	OPT_ADDRESS,
+	OPT_FULLSCREEN,
+	OPT_LAYOUT,
+	OPT_TEXT,
+	OPT_RELOAD,
+	OPT_HOME,
+	OPT_MARKS,
+	OPT_MARK,
+	OPT_HISTORY,
+	OPT_IMAGES,
+	OPT_SAVE,
+	OPT_FILES,
+	OPT_URL,
+	OPT_SETTINGS,
+	OPT_DOWNLOADS,
+	OPT_EXIT,
+	OPT_SCRIPT,
+	OPT_REQUESTS,
+	OPT_INLINE,
+	OPT_STYLES,
+	OPT_DATA,
+	OPT_COOKIES,
+	OPT_CLEAR_DATA,
+	OPT_CLEAR_HISTORY,
+	OPT_LINKS,
+	OPT_COUNT
+};
 struct ui {
+	enum action actions[OPT_COUNT];
+	bool fullscreen, clearing_cookies;
+	int normal_height;
 	enum list_type list;
 	unsigned downloads, index[MAX_LINKS];
 #ifdef AGAVE_POPULAR
@@ -51,7 +83,8 @@ static void build(fw89_screen *s) {
 	struct ui *u = state(s);
 	struct page *p = u->p;
 	u->overlay = false;
-	fw89_screen_style(s, FW89_SCREEN_NO_PAD);
+	fw89_screen_style(
+	        s, FW89_SCREEN_NO_PAD | (u->fullscreen && !u->failed ? FW89_SCREEN_FULLSCREEN : 0));
 	if (u->failed) {
 		fw89_title(s, "Page load failed");
 		fw89_textview(s, p->error);
@@ -224,7 +257,7 @@ static void poll_page(void *ctx) {
 		meter_update(u->screen, &u->meter, n, total);
 		return;
 	}
-	bool refresh = done || (*p->status && strcmp(p->status, u->caption));
+	bool refresh = !u->clearing_cookies && (done || (*p->status && strcmp(p->status, u->caption)));
 	if ((u->moving || u->ticking) && !done)
 		refresh = false;
 	bool pixels_only = done && (u->moving || u->ticking) && !p->text;
@@ -237,7 +270,7 @@ static void poll_page(void *ctx) {
 		u->failed = *p->error && !p->cancel;
 		u->moving = false;
 		u->ticking = false;
-		if (!u->failed) {
+		if (!u->failed && !u->clearing_cookies) {
 			u->reading = p->text != NULL;
 			if (u->reading)
 				chunk(u, 0);
@@ -251,6 +284,10 @@ static void poll_page(void *ctx) {
 	if (done && u->fast) {
 		fw89_timer_stop(u->fast);
 		u->fast = NULL;
+	}
+	if (done && u->clearing_cookies) {
+		u->clearing_cookies = false;
+		fw89_toast(p->status, FW89_ICON_GLOBE);
 	}
 	if (done && *u->pending) {
 		open_page(u, u->pending, PUSH);
@@ -498,6 +535,15 @@ static void confirm_recent(fw89_screen *s, bool yes) {
 	}
 }
 
+static void confirm_cookies(fw89_screen *s, bool yes) {
+	struct ui *u = state(s);
+	u->overlay = false;
+	if (yes && !u->busy) {
+		downloads_clear_cookies(&u->manager);
+		u->clearing_cookies = true;
+		submit(u, CLEAR_COOKIES, 0, 0);
+	}
+}
 static void confirm_clear(fw89_screen *s, bool yes) {
 	struct ui *u = state(s);
 	u->overlay = false;
@@ -528,60 +574,72 @@ static void exit_browser(fw89_screen *s) {
 	u->overlay = true;
 	fw89_dialog_show(s, &dialog);
 }
-static void option(fw89_screen *s, int i) {
+static void show_menu(fw89_screen *s, bool settings);
+static void option(fw89_screen *s, enum action i) {
 	struct ui *u = state(s);
 	struct page *p = u->p;
 	if (u->busy)
 		return;
 	switch (i) {
-		case 0:
+		case OPT_SETTINGS:
+			show_menu(s, true);
+			return;
+		case OPT_FULLSCREEN:
+			u->fullscreen = !u->fullscreen;
+			p->h = u->fullscreen ? fw89_ui_size(FW89_SIZE_SCREEN_H) : u->normal_height;
+			if (u->reading)
+				fw89_screen_rebuild(s);
+			else
+				submit(u, RESIZE, 0, 0);
+			return;
+		case OPT_ADDRESS:
 			edit(u);
 			return;
-		case 1:
+		case OPT_LINKS:
 			show_links(u);
 			return;
-		case 2:
+		case OPT_LAYOUT:
 			p->fit = !p->fit;
 			p->plain = false;
 			fw89_toast(p->fit ? "Fit width" : "Original layout", FW89_ICON_GLOBE);
 			break;
-		case 3:
+		case OPT_TEXT:
 			p->plain = !p->plain;
 			break;
-		case 4:
+		case OPT_SCRIPT:
 			p->script = !p->script;
 			fw89_toast(p->script ? "JavaScript on" : "JavaScript off", FW89_ICON_GLOBE);
 			break;
-		case 5:
+		case OPT_REQUESTS:
 			p->resources = !p->resources;
 			break;
-		case 6:
+		case OPT_RELOAD:
 			open_page(u, u->current, REPLACE);
 			return;
-		case 7:
+		case OPT_HOME:
 			open_page(u, HOME, PUSH);
 			return;
-		case 8:
+		case OPT_MARKS:
 			show_list(u, MARKS);
 			return;
-		case 9:
-		case 12:
+		case OPT_MARK:
+		case OPT_SAVE:
 			if (!*u->current || !strcmp(u->current, HOME)) {
 				fw89_toast("Open a page first", FW89_ICON_GLOBE);
 				return;
 			}
-			submit(u, i == 9 ? BOOKMARK : SAVE_PAGE, 0, 0);
+			submit(u, i == OPT_MARK ? BOOKMARK : SAVE_PAGE, 0, 0);
 			return;
-		case 10:
+		case OPT_HISTORY:
 			show_list(u, RECENT);
 			return;
-		case 11:
+		case OPT_IMAGES:
 			show_list(u, PICTURES);
 			return;
-		case 13:
+		case OPT_FILES:
 			show_list(u, FILES);
 			return;
-		case 14: {
+		case OPT_URL: {
 			struct fw89_editor_def def = {.title = "Download URL",
 			        .text = !strcmp(u->current, HOME) ? "https://" : u->current,
 			        .ext = "",
@@ -590,7 +648,7 @@ static void option(fw89_screen *s, int i) {
 			u->overlay = fw89_editor_push(u->app, &def, NULL) != NULL;
 			return;
 		}
-		case 15: {
+		case OPT_CLEAR_HISTORY: {
 			struct fw89_dialog d = {.icon = FW89_ICON_GLOBE,
 			        .tone = FW89_TONE_WARN,
 			        .title = "Clear history?",
@@ -602,7 +660,7 @@ static void option(fw89_screen *s, int i) {
 			fw89_dialog_show(s, &d);
 			return;
 		}
-		case 16:
+		case OPT_DATA:
 			history_trim(p, true);
 			p->cacheable = false;
 			p->site_data = !p->site_data;
@@ -610,29 +668,33 @@ static void option(fw89_screen *s, int i) {
 				downloads_clear_cookies(&u->manager);
 			fw89_toast(p->site_data ? "Site data on" : "Site data off", FW89_ICON_GLOBE);
 			break;
-		case 17: {
+		case OPT_COOKIES:
+		case OPT_CLEAR_DATA: {
+			bool cookies = i == OPT_COOKIES;
 			struct fw89_dialog d = {.icon = FW89_ICON_GLOBE,
 			        .tone = FW89_TONE_WARN,
-			        .title = "Clear site data?",
-			        .text = "Delete cookies and local storage for all sites and disable saving.",
+			        .title = cookies ? "Clear all cookies?" : "Clear site data?",
+			        .text = cookies ? "Delete saved and session cookies for all sites. Keep local "
+			                          "storage."
+			                        : "Delete cookies and local storage for all sites and disable "
+			                          "saving.",
 			        .left = "Clear",
 			        .right = "Cancel",
-			        .done = confirm_clear};
+			        .done = cookies ? confirm_cookies : confirm_clear};
 			u->overlay = true;
 			fw89_dialog_show(s, &d);
-		}
-
 			return;
-		case 18:
+		}
+		case OPT_STYLES:
 			p->styles = !p->styles;
 			break;
-		case 19:
+		case OPT_INLINE:
 			p->inline_images = !p->inline_images;
 			break;
-		case 20:
+		case OPT_DOWNLOADS:
 			downloads_show(&u->manager);
 			return;
-		case 21:
+		case OPT_EXIT:
 			exit_browser(s);
 			return;
 		default:
@@ -641,8 +703,80 @@ static void option(fw89_screen *s, int i) {
 	submit(u, RENDER, 0, 0);
 }
 static void menu_option(fw89_screen *s, int i) {
-	state(s)->overlay = false;
-	option(s, i);
+	struct ui *u = state(s);
+	u->overlay = false;
+	if (i >= 0)
+		option(s, u->actions[i]);
+}
+static void settings_option(fw89_screen *s, int i) {
+	if (i < 0)
+		show_menu(s, false);
+	else
+		menu_option(s, i);
+}
+static void show_menu(fw89_screen *s, bool settings) {
+	struct ui *u = state(s);
+	struct page *p = u->p;
+	bool home = !strcmp(u->current, HOME);
+	bool layout = !p->raw && !p->shortened;
+	const char *labels[OPT_COUNT] = {0};
+	if (settings) {
+		labels[OPT_SCRIPT] = p->script ? "Disable JavaScript" : "Enable JavaScript";
+		labels[OPT_REQUESTS] = p->resources ? "Block JS requests" : "Allow JS requests";
+		labels[OPT_INLINE] = p->inline_images ? "Hide page images" : "Show page images";
+		labels[OPT_STYLES] = p->styles ? "Block stylesheets" : "Load stylesheets";
+		labels[OPT_DATA] = p->site_data ? "Block site data" : "Allow site data";
+		labels[OPT_COOKIES] = "Clear all cookies";
+		labels[OPT_CLEAR_DATA] = "Clear site data";
+		if (p->depth || p->library.recent.count)
+			labels[OPT_CLEAR_HISTORY] = "Clear history";
+	} else {
+		labels[OPT_ADDRESS] = "Address";
+		labels[OPT_FULLSCREEN] = u->fullscreen ? "Exit fullscreen" : "Fullscreen";
+		if (!home) {
+			if (layout)
+				labels[OPT_LAYOUT] = p->fit ? "Original layout" : "Fit width";
+			if (!p->raw)
+				labels[OPT_TEXT] = !u->reading    ? "Text view"
+				                   : !p->plain    ? "Full text"
+				                   : p->shortened ? "Main text"
+				                                  : "Show graphics";
+			labels[OPT_RELOAD] = "Reload";
+			labels[OPT_HOME] = "Home";
+			labels[OPT_MARK] = collection_find(&p->library.marks, p->address) >= 0
+			                           ? "Remove bookmark"
+			                           : "Add bookmark";
+			if (p->images.count)
+				labels[OPT_IMAGES] = "Images";
+			labels[OPT_SAVE] = p->picture   ? "Save image"
+			                   : p->raw     ? "Save text"
+			                   : p->partial ? "Save partial HTML"
+			                                : "Save HTML";
+		}
+		if (p->library.marks.count)
+			labels[OPT_MARKS] = "Bookmarks";
+		if (p->library.recent.count)
+			labels[OPT_HISTORY] = "History";
+		for (int i = 0; i < p->count; i++)
+			if (!p->links[i].kind && p->links[i].url) {
+				labels[OPT_FILES] = "Download link";
+				break;
+			}
+		labels[OPT_URL] = "Download URL";
+		labels[OPT_SETTINGS] = "Settings";
+		labels[OPT_DOWNLOADS] = "Downloads";
+		labels[OPT_EXIT] = "Exit";
+	}
+	// Compact the visible labels and remember their actions for the sheet callback.
+	unsigned n = 0;
+	for (int i = 0; i < OPT_COUNT; i++)
+		if (labels[i]) {
+			u->actions[n] = i;
+			labels[n++] = labels[i];
+		}
+	u->overlay = true;
+	fw89_sheet(s, settings ? "Settings" : "Agave", labels, n, 0,
+	        settings ? settings_option : menu_option);
 }
 static bool key(fw89_screen *s, const struct fw89_key *k) {
 	if (k->type != FW89_KEY_PRESS && k->type != FW89_KEY_REPEAT)
@@ -715,27 +849,7 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 			return true;
 		}
 		if (r == FW89_ROLE_SOFT_LEFT) {
-			const char *items[] = {"Address", "Links", p->fit ? "Original layout" : "Fit width",
-			        u->reading ? (!p->plain             ? "Full text"
-			                             : p->shortened ? "Main text"
-			                                            : "Show graphics")
-			                   : "Text view",
-			        p->script ? "Disable JavaScript" : "Enable JavaScript",
-			        p->resources ? "Block JS requests" : "Allow JS requests", "Reload", "Home",
-			        "Bookmarks",
-			        collection_find(&p->library.marks, p->address) >= 0 ? "Remove bookmark"
-			                                                            : "Add bookmark",
-			        "History", "Images",
-			        p->picture   ? "Save image"
-			        : p->raw     ? "Save text"
-			        : p->partial ? "Save partial HTML"
-			                     : "Save HTML",
-			        "Download link", "Download URL", "Clear history",
-			        p->site_data ? "Block site data" : "Allow site data", "Clear site data",
-			        p->styles ? "Block stylesheets" : "Load stylesheets",
-			        p->inline_images ? "Hide page images" : "Show page images", "Downloads", "Exit"};
-			u->overlay = true;
-			fw89_sheet(s, "Agave", items, sizeof(items) / sizeof(items[0]), 0, menu_option);
+			show_menu(s, false);
 			return true;
 		}
 		if (r == FW89_ROLE_CENTER) {
@@ -755,7 +869,7 @@ static bool key(fw89_screen *s, const struct fw89_key *k) {
 			return true;
 		}
 		if (d == 1 || d == 5 || d == 7 || d == 9) {
-			option(s, d == 1 ? 13 : d == 5 ? 1 : d == 7 ? 3 : 4);
+			option(s, d == 1 ? OPT_FILES : d == 5 ? OPT_LINKS : d == 7 ? OPT_TEXT : OPT_SCRIPT);
 			return true;
 		}
 	}
@@ -820,7 +934,9 @@ static int create(fw89_app *app) {
 		p->h = fw89_ui_size(FW89_SIZE_SCREEN_H) - fw89_ui_size(FW89_SIZE_HEADER) -
 		       fw89_ui_size(FW89_SIZE_STATUS_BAR) - fw89_ui_size(FW89_SIZE_SOFTKEY_BAR);
 	}
-	size_t n = p->w * p->h;
+	u->normal_height = p->h;
+	// Keep both buffers stable while the renderer changes viewport height.
+	size_t n = p->w * fw89_ui_size(FW89_SIZE_SCREEN_H);
 	u->pixels = calloc(n, 2);
 	p->back = calloc(n + p->w, 2); // One scratch row for upward scrolls.
 	if (!u->pixels || !p->back || !fw89_timer_start(app, 100, true, regular_poll, u) ||
@@ -866,5 +982,5 @@ const struct fw89_app_def agave_app = {.id = "agave",
         .pause = pause_app,
         .resume = resume_app,
         .open = launch};
-FW89_UI_APP("agave", "1.13", agave_app);
+FW89_UI_APP("agave", "1.14", agave_app);
 FW89_TITLE("Agave");

@@ -906,7 +906,7 @@ fetch *fetch_start(const struct url *u, const char *post, const char *cookies, e
 	int bytes = snprintf(f->request, sizeof(f->request),
 	        "%s %s HTTP/1.1\r\n"
 	        "Host: %s%s%s\r\n"
-	        "User-Agent: FW89-Agave/1.13\r\n"
+	        "User-Agent: FW89-Agave/1.14\r\n"
 	        "Accept: text/html, text/plain;q=0.9, */*;q=0.5\r\n"
 	        "Accept-Encoding: %s\r\n"
 	        "%s%s%s%sConnection: %s\r\n\r\n%s",

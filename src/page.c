@@ -1089,6 +1089,12 @@ static void paint(struct page *p) {
 }
 static void handle(struct page *p) {
 	library_load(&p->library);
+	if (p->cmd == CLEAR_COOKIES) {
+		bool ok = sites_clear_cookies();
+		status(p, "%s", ok ? "Cookies cleared" : "Could not clear cookies");
+		printf("agave: clear cookies ok=%d\n", ok);
+		return;
+	}
 	if (p->cmd == BOOKMARK) {
 		bool remove = collection_find(&p->library.marks, p->address) >= 0;
 		int err = toggle_mark(&p->library, p->address);
@@ -1109,7 +1115,7 @@ static void handle(struct page *p) {
 		save_file(p);
 		return;
 	}
-	if (p->cmd == CLEAR || p->site_data) {
+	if (p->cmd == CLEAR || (p->site_data && p->cmd != RESIZE)) {
 		history_trim(p, true);
 		p->cacheable = false;
 		forget_assets(&p->assets);
@@ -1140,6 +1146,27 @@ static void handle(struct page *p) {
 		return;
 	}
 	until = page_ms() + 2500;
+	if (p->cmd == RESIZE) {
+		// The row cache is sized for the old viewport. Keep the live DOM and form values.
+		reset_history();
+		if (p->picture) {
+			struct fetch_result image = {.body = p->html, .len = p->len};
+			if (!direct_image(p, &image)) {
+				memset(p->back, 0, p->w * p->h * 2);
+				status(p, "Image resize failed");
+			} else
+				status(p, "Image: %s", p->title);
+		} else if (view) {
+			int focus = p->focus;
+			macross_view_resize(view, (void *)p->back, p->w, p->h, p->w * 2);
+			macross_view_reflow(view);
+			forget_links(p);
+			p->main_y = ag_links(view, p->fit ? p->h : 0);
+			p->focus = focus < p->count ? focus : -1;
+			paint(p);
+		}
+		return;
+	}
 	if (view && (p->cmd == ACTIVATE || p->cmd == TICK)) {
 		int index = p->focus;
 		int old_y = index >= 0 ? p->links[index].y : 0;

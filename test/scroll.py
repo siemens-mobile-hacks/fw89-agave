@@ -71,7 +71,7 @@ if __name__ == "__main__":
         assert int(link[2]) == i
     assert int(link[3]) > 0
     shot("bitmap")
-    for key in ["f1"] + ["up"] * 3:
+    for key in ["f1", "up", "up", "up", "kp_enter", "down", "down"]:
         emu("key", key + ":90")
         time.sleep(.35)
     step("kp_enter", "agave: paint .*links=3")

@@ -2,7 +2,7 @@
 
 Agave as an installable FW89 keypad browser. It connects directly over HTTP or HTTPS. Rendering, text extraction, image decoding and optional JavaScript all run on the phone.
 
-**agave.pkg89** installs Agave 1.13 with QuickJS. **Requires FW89 with the SDK 0.74 glyph API** from branch `fw89-agave-sdk` or the matching patch in the bundle. Older firmware cannot load this package.
+**agave.pkg89** installs Agave 1.14 with QuickJS. **Requires FW89 with the SDK 0.74 glyph API** from branch `fw89-agave-sdk` or the matching patch in the bundle. Older firmware cannot load this package.
 
 In Files, open the package and select **Install**, then confirm. Open Agave from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
 
@@ -20,9 +20,13 @@ In Files, open the package and select **Install**, then confirm. Open Agave from
 | Center | Open the selected item, edit a field, open a dropdown list or press a button. With no selection, show the link list. |
 | 5 | Show the link list, including in the text reader. |
 | 7 | Toggle full text. From automatic reader mode this reveals the header and earlier links. |
-| 9 | Toggle JavaScript, also available in Options. |
-| Left softkey | Options, including Hide page images, Block stylesheets, Reload, Home and Exit. Press Up once for Exit. |
+| 9 | Toggle JavaScript, also available in Settings. |
+| Left softkey | Options. Press 2 for Fullscreen, or press Up three times for Settings, twice for Downloads or once for Exit. |
 | Right softkey | Stop, Back or Exit. Back uses the previous page from RAM when available. |
+
+**Options → Fullscreen** hides the status bar, title and softkeys for this session. The softkeys still work. Press the left softkey and **2** again to exit fullscreen. The page resizes without reloading. Options hides unavailable actions and empty bookmark, history and image lists. Press **5** for links.
+
+**Options → Settings** groups JavaScript, JS requests, page images, stylesheets, site data and privacy controls. **Clear all cookies** asks for confirmation, then removes session and saved cookies for every site, including copies held for queued downloads. It keeps local storage, bookmarks, history and your site data preference. Sites can set new cookies if you leave site data enabled.
 
 Fit width is on by default. Choose **Options → Original layout** or **Options → Fit width** to switch. If the main landmark starts a screen or more below the top, Agave scrolls to it and lists its links first. Scroll up to reach the header. It stacks table cells, wraps long strings, removes fixed widths and disables sideways navigation. If the result still exceeds the panel width, Agave uses the native text reader. Original layout restores the site's dimensions. Both modes cap CSS font sizes before layout at 16 px on EL71 and 13 px on S75. In Fit width, an image-only link with an unavailable bitmap shows its alt text or [Image]. The highlight follows each wrapped line. Changing rendering options rebuilds the document and can rerun enabled scripts.
 
@@ -30,9 +34,9 @@ Page text uses FW89's built-in caption and body fonts, regular and strong. Agave
 
 With Fit width, scripts off and JS requests off, Agave removes inline scripts, templates, SVG and large inline stylesheets from the rendering copy of pages of at least 8 KiB. In Fit width, a blank initial viewport triggers text mode even with JavaScript on. Pages that depend on JavaScript modules may show only a title and a fallback message. Automatic text starts at the main landmark where available. Press 7 to see the full retained text and again to restore the automatic choice. A title alone may be all the site supplies.
 
-**JavaScript starts on** each time you launch Agave. Choose **Options → Disable JavaScript** or press **9** to turn it off for the session. Choose **Options → Enable JavaScript** or press **9** again to restore it. External scripts and requests made by scripts require **Allow JS requests**. Site data starts off.
+**JavaScript starts on** each time you launch Agave. Choose **Settings → Disable JavaScript** or press **9** to turn it off for the session. Choose **Settings → Enable JavaScript** or press **9** again to restore it. External scripts and requests made by scripts require **Allow JS requests**. Site data starts off.
 
-**Page images and same-origin stylesheets start on.** Options has separate **Hide page images** and **Block stylesheets** switches. Up to six images load one at a time in the background. A small box with three dots marks each pending image. Slow transfers can continue while data arrives. Agave retries an interrupted image once. They may come from other hosts and are fetched without cookies. HTTPS pages cannot load images over HTTP. Agave recognizes ordinary img sources and falls back to data-src or the first srcset or data-srcset candidate. It displays the first frame of supported bitmaps. Images fit the available page height and preserve their proportions. Focusing an image link inverts only a two-pixel border.
+**Page images and same-origin stylesheets start on.** Settings has separate **Hide page images** and **Block stylesheets** switches. Up to six images load one at a time in the background. A small box with three dots marks each pending image. Slow transfers can continue while data arrives. Agave retries an interrupted image once. They may come from other hosts and are fetched without cookies. HTTPS pages cannot load images over HTTP. Agave recognizes ordinary img sources and falls back to data-src or the first srcset or data-srcset candidate. It displays the first frame of supported bitmaps. Images fit the available page height and preserve their proportions. Focusing an image link inverts only a two-pixel border.
 
 Changing layout or JavaScript settings can reuse up to 256 KiB of downloaded images and styles from the current document when site data is off. Reloading or clearing site data drops these copies. The same budget now includes decoded pixels, which Agave discards first when new files need space. Before first paint, Agave dispatches events until parsing finishes, the request queue is empty and no timer is due, with a limit of 24 passes. Idle timer checks skip reflow when there is no timer due and no image ready.
 
@@ -60,7 +64,7 @@ The left softkey opens Options. The default destination for downloads and saved 
 
 ### Bookmarks and history
 
-**Add bookmark** saves the current address. **Bookmarks** opens the list. Open a saved page and select **Remove bookmark** to remove it. There is room for 24 bookmarks. **History** keeps the last 24 distinct successful GET addresses, newest first. The lists survive closing and reopening the browser. **Clear history** also resets Back and leaves bookmarks and site data alone.
+**Add bookmark** saves the current address. **Bookmarks** opens the list. Open a saved page and select **Remove bookmark** to remove it. There is room for 24 bookmarks. **History** keeps the last 24 distinct successful GET addresses, newest first. The lists survive closing and reopening the browser. **Settings → Clear history** also resets Back and leaves bookmarks and site data alone.
 
 Back keeps up to eight previous addresses. With site data off, Agave uses up to 512 KiB of RAM for complete GET responses and their downloaded images and styles. It drops decoded pixels when leaving a page. Back rebuilds the document and restores its graphical scroll position and selection where possible. Enabled scripts can run again. The oldest cached responses are released first when memory runs low. Evicted pages, POST results, incomplete responses and pages marked no-store or no-cache require a fresh GET. Reload always requests a fresh copy.
 
@@ -74,7 +78,7 @@ Use 4 and 6 to focus fields and Center to edit. Text fields and text areas suppo
 
 **Allow JS requests** permits scripts to make same-origin GET requests using a limited fetch API with status, ok, text() and json(). Stylesheets, external scripts and these requests share a six-request allowance and a 30-second aggregate wait budget. Images use their own queue. The network work runs on the page worker and can delay scripts. JavaScript timers receive up to 30 idle dispatches at roughly one-second intervals after loading. They pause when the app leaves the foreground. There is no continuously running background service.
 
-**Allow site data** opts into cookies and JavaScript localStorage methods. Enable it before loading a site to accept cookies from its response. Settings reset at launch. After reopening the browser, enable site data again to use stored values. **Clear site data** removes the saved values for every origin and disables saving. The firmware stores this data unencrypted in the shared app directory. Avoid sensitive accounts.
+**Allow site data** opts into cookies and JavaScript localStorage methods. Enable it before loading a site to accept cookies from its response. Settings reset at launch. After reopening the browser, enable site data again to use stored values. **Settings → Clear site data** removes the saved values for every origin and disables saving. The firmware stores this data unencrypted in the shared app directory. Avoid sensitive accounts.
 
 * Cookies are scoped to the exact protocol, host and port, including path and Secure checks. The store supports 16 session and 16 Max-Age cookies. Domain cookies are rejected. Expires-only cookies last for the session. The port does not expose document.cookie.
 * localStorage supports key, length, getItem, setItem, removeItem and clear. There is room for four origins with up to 4 KiB of JSON per origin. Site data is allocated only when used. Changes are saved using the firmware's atomic replacement API.
@@ -93,7 +97,7 @@ The table shows median time in milliseconds from command submission through the 
 
 When the worker is idle, Fit width can update the title and affected highlight rows directly. For vertical scrolling it caches up to 288 recently visited rows. Layout changes invalidate the saved rows. Reversing direction can reuse pixels even when only part of the strip is cached. A full hit skips WebCore painting but updates the scrollbar. The timed runs agreed on every focus index and scroll offset.
 
-The renderer now groups small allocations into 8 KiB blocks within its 6 MiB budget. It allocates image frames at the decoded size. The tracked peak during a repeat reflow with JavaScript enabled fell from 843,095 to 699,662 bytes on EL71 and from 754,843 to 695,286 on S75. These figures exclude the asset cache and the separate scrolling buffer. That buffer uses a ring of one viewport plus 288 rows, allocated on first eligible scroll. It costs 256,320 bytes on EL71 and 109,824 on S75. If allocation fails, scrolling repaints newly exposed rows without the cache. The backing surface also reserves one scratch row (480 or 264 bytes) to keep antialiased text at the strip boundary from being drawn twice.
+The renderer now groups small allocations into 8 KiB blocks within its 6 MiB budget. It allocates image frames at the decoded size. The tracked peak during a repeat reflow with JavaScript enabled fell from 843,095 to 699,662 bytes on EL71 and from 754,843 to 695,286 on S75. These figures exclude the asset cache and the separate scrolling buffer. That buffer uses a ring of one viewport plus 288 rows, allocated on first eligible scroll. It costs 256,320 bytes on EL71 and 109,824 on S75 with the bars visible. In fullscreen it costs 291,840 and 122,496 bytes respectively. If allocation fails, scrolling repaints newly exposed rows without the cache. The backing surface also reserves one scratch row (480 or 264 bytes) to keep antialiased text at the strip boundary from being drawn twice.
 
 For network loads the page worker wakes on request completion. The HTTP parser resumes header and chunk scans at the last checked boundary.
 
@@ -118,7 +122,7 @@ The archive also includes the 1.10 timing logs, reference repaints and screensho
 
 Use FW89 branch `fw89-agave-sdk` at `933e8976180c1d1b40b4a2a74e4acaaa94c14e2c`. Alternatively, start at main `d81a7264817470e04099bbc99b198f6b27d1f29c` and run `git apply /path/to/FW89-glyph.patch` in FW89. The GPRS fix is already upstream. Build the firmware and SDK together for the target board.
 
-Tested with SDK 0.74, Linux, GNU Make, Bash, Python 3.12+, CMake, Ninja, curl, GNU binutils, arm-none-eabi GCC/G++ 14.2.1 and newlib. Host checks also use the zlib development headers and library. Start in the FW89 checkout with its documented environment and your own board inputs configured.
+Agave 1.14 was built and tested with SDK 0.76, Linux, GNU Make, Bash, Python 3.12+, CMake, Ninja, curl, GNU binutils, arm-none-eabi GCC/G++ 14.2.1 and newlib. Host checks also use the zlib development headers and library. Start in the FW89 checkout with its documented environment and your own board inputs configured.
 
 ```sh
 .venv/bin/python tools/fw89.py build --board el71 --board s75 --debug -j8
@@ -231,7 +235,7 @@ Compared with 1.10, the package shrinks by 228,528 bytes. Static data increases 
 
 The ARM build reserves 25,952 bytes in the app UI allocation for the six-entry download manager. An active download adds a 32 KiB thread stack, a 10,456-byte request object and an initial 12 KiB receive buffer, plus socket, filesystem and TLS costs. Peak RAM use varies with the page and the server response. A simultaneous page request has its own allocations. Gzip responses need extra decoding memory.
 
-In the 1.1 fixture tests, the wide page without subresources peaked at 644,714 bytes of tracked renderer allocations on EL71 with scripts disabled and 719,280 with scripts enabled. S75 measured 643,135 and 717,701. At first paint with scripts, CSS and PNG the figures were 875,942 and 874,363 bytes respectively. These peaks include the renderer's allocation headers. Additional costs include two RGB565 surfaces (236,160 bytes on EL71 and 67,584 on S75), a 128 KiB worker stack, a 32 KiB fetch stack during requests, HTML, link copies, network/TLS buffers, SDK decoder memory, allocator overhead, the UI and about 42 KiB when the optional site store is allocated.
+In the 1.1 fixture tests, the wide page without subresources peaked at 644,714 bytes of tracked renderer allocations on EL71 with scripts disabled and 719,280 with scripts enabled. S75 measured 643,135 and 717,701. At first paint with scripts, CSS and PNG the figures were 875,942 and 874,363 bytes respectively. These peaks include the renderer's allocation headers. Additional costs include two RGB565 surfaces (in 1.14 these reserve the full display, 307,200 bytes on EL71 and 92,928 on S75), a 128 KiB worker stack, a 32 KiB fetch stack during requests, HTML, link copies, network/TLS buffers, SDK decoder memory, allocator overhead, the UI and about 42 KiB when the optional site store is allocated.
 
 * The renderer has a 6 MiB allocation budget per document. A failed allocation discards the page engine and tries text. The worker owns the engine and all its mutable state. Closing waits for worker and network cleanup before the installed module is unmapped.
 * The retained body limit is 384 KiB. Input may be truncated. For gzip HTML, the decoder can skip oversized inline scripts or styles crossing that boundary and process up to 2.25 MiB per decode attempt. These shortened documents stay in the text reader even if scripts are enabled. Stylesheets and scripts over 96 KiB and inline images over 192 KiB are rejected. Links are capped at 192 in graphics and 32 in text. The Back stack holds eight addresses.
