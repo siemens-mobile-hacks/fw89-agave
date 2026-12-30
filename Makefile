@@ -1,15 +1,21 @@
 # SPDX-License-Identifier: MIT
 FW89 ?= ../FW89
-SDK ?= $(FW89)/build/sgold2-240x320-debug/sdk
+SDK ?= $(or $(FW89_SDK),$(FW89)/build/sgold2-240x320-debug/sdk)
+VERSION := $(shell python3 -c 'import json; print(json.load(open("fw89.json"))["version"])')
 PKG = python3 $(FW89)/tools/sdk/fw89pkg.py
 Z = $(FW89)/third_party/zlib
 B = build
 OUT = agave.pkg89
 OBJ = $(addprefix $(B)/,app.o reader.o meter.o downloads.o history.o page.o library.o arena.o compact.o sites.o fetch.o net.o url.o html.o adler32.o crc32.o inflate.o inffast.o inftrees.o zutil.o)
-FLAGS = -I$(B)/ON -I$(B)/src/include -I$(Z) -DZ_SOLO -MMD -MP -Wall
-$(OUT): $(B)/agave.elf tools/compact.py
-	python3 tools/compact.py $< $(B)/small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.17 --title "Agave Browser" $(B)/small.elf
+FLAGS = -DFW89_APP_VERSION='"$(VERSION)"' -I$(B)/ON -I$(B)/src/include -I$(Z) -DZ_SOLO -MMD -MP -Wall
+.PHONY: $(OUT) modules
+$(OUT):
+	$(PKG) build . --sdk $(SDK)
+
+modules: $(B)/small.elf
+$(B)/small.elf: $(B)/agave.elf tools/compact.py
+	python3 tools/compact.py $< $@
+$(B)/app.o: fw89.json
 $(B)/agave.elf: $(OBJ) $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $@ $^
 $(B)/%.o: src/%.c $(B)/renderer.o
@@ -24,7 +30,7 @@ $(B)/renderer.o: tools/hooks.py tools/link.sh tools/engine.ld src/support.c src/
 	cp src/port.cpp $(B)/src/src/webcore/platform/network/curl/ResourceHandleManagerCurl.cpp
 	ninja -C $(B)/ON -j12
 	bash tools/link.sh $(B)
-$(B)/prepared: tools/prepare.sh tools/port.sh tools/runtime.cpp.in tools/assert.h.in
+$(B)/prepared: vendor/agave.tar.gz tools/prepare.sh tools/port.sh tools/runtime.cpp.in tools/assert.h.in
 	mkdir -p $(B) tmp
 	if test -L $(B)/nx; then mv $(B) "tmp/old-$$(date +%s%N)" && mkdir $(B); fi
 	cd $(B) && export here=$(CURDIR)/tools root=$(abspath $(FW89)) && \
@@ -46,7 +52,7 @@ $(B)/timed.o: src/app.c $(B)/renderer.o
 $(B)/pan.pkg89 $(B)/fixture.pkg89 $(B)/reference.pkg89: $(B)/%.pkg89: $(filter-out $(B)/app.o $(B)/page.o,$(OBJ)) $(B)/timed.o $(B)/%.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/$*.elf $^
 	python3 tools/compact.py $(B)/$*.elf $(B)/$*-small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.17 --title "Agave Browser" $(B)/$*-small.elf
+	$(PKG) pkg -o $@ --name agave --version $(VERSION) --title "Agave Browser" $(B)/$*-small.elf
 -include $(B)/pan.d $(B)/fixture.d $(B)/reference.d
 
 .PHONY: check
@@ -74,7 +80,7 @@ $(B)/live.o: src/app.c test/live.h $(B)/renderer.o
 $(B)/live.pkg89: $(filter-out $(B)/app.o,$(OBJ)) $(B)/live.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/live.elf $^
 	python3 tools/compact.py $(B)/live.elf $(B)/live-small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.17 --title "Agave Browser" $(B)/live-small.elf
+	$(PKG) pkg -o $@ --name agave --version $(VERSION) --title "Agave Browser" $(B)/live-small.elf
 -include $(B)/live.d
 
 $(B)/popular.h: test/popular.txt
@@ -84,7 +90,7 @@ $(B)/popular.o: src/app.c $(B)/popular.h $(B)/renderer.o
 $(B)/popular.pkg89: $(filter-out $(B)/app.o,$(OBJ)) $(B)/popular.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/popular.elf $^
 	python3 tools/compact.py $(B)/popular.elf $(B)/popular-small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.17 --title "Agave Browser" $(B)/popular-small.elf
+	$(PKG) pkg -o $@ --name agave --version $(VERSION) --title "Agave Browser" $(B)/popular-small.elf
 -include $(B)/popular.d
 
 # Saved-response tests use the normal decoder, with the page's network calls replaced.
@@ -95,5 +101,5 @@ $(B)/offline.o: test/offline.c $(B)/popular.h $(B)/renderer.o
 $(B)/offline.pkg89: $(filter-out $(B)/app.o $(B)/page.o,$(OBJ)) $(B)/popular.o $(B)/offline-page.o $(B)/offline.o $(B)/renderer.o
 	$(PKG) elf --thumb --sdk $(SDK) -o $(B)/offline.elf $^
 	python3 tools/compact.py $(B)/offline.elf $(B)/offline-small.elf
-	$(PKG) pkg -o $@ --name agave --version 1.17 --title "Agave Browser" $(B)/offline-small.elf
+	$(PKG) pkg -o $@ --name agave --version $(VERSION) --title "Agave Browser" $(B)/offline-small.elf
 -include $(B)/offline-page.d $(B)/offline.d

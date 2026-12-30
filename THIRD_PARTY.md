@@ -15,3 +15,9 @@ The port, build glue and tests use the MIT license in LICENSE. The bundled libra
 The Agave port changes the build configuration, the network and image backends, the form submission path, the JS configuration, storage and fetch bindings and text rendering. Changes live in src and tools. GNU library license permissions to modify the library and debug changes apply to the linked packages.
 
 The original Picasso source archive includes unused FreeType sources. Agave 1.11 links neither FreeType nor a font file. Firmware supplies its own licensed font assets.
+
+The source subset in `vendor/agave.tar.gz` comes from the upstream revision above
+(original archive SHA-256 `a577b05c034d6556a2e451dd2754a52fc9d04bc1421532e17234ebb47f059fae`).
+It retains LICENSE, READMEs, CMakeLists.txt, src, include, build, 3rdparty, Picasso,
+curl, QuickJS and its patches. The unused packages and examples are omitted. To
+modify or relink the engine, unpack this archive and set AGAVE_SOURCE as in README.md.

@@ -2,18 +2,17 @@
 # SPDX-License-Identifier: MIT
 # Called from make in a new scratch directory. All edits apply only to the pinned source.
 set -euo pipefail
-rev=d118acdc14e219e99d3ec948596a326b38584da0
 mkdir src shim
 if [[ -n ${AGAVE_SOURCE:-} ]]; then
 	# Explicit local source override, including a modified release source tree.
 	cp -R "$AGAVE_SOURCE/." src/
 else
+	cp "${AGAVE_ARCHIVE:-$here/../vendor/agave.tar.gz}" agave.tar.gz
 	if [[ -n ${AGAVE_ARCHIVE:-} ]]; then
-		cp "$AGAVE_ARCHIVE" agave.tar.gz
+		echo 'a577b05c034d6556a2e451dd2754a52fc9d04bc1421532e17234ebb47f059fae  agave.tar.gz' | sha256sum -c -
 	else
-		curl -fsSL "https://codeload.github.com/onecoolx/agave/tar.gz/$rev" -o agave.tar.gz
+		echo '2b146af70c2e998bc6cf045695c3b85aad79d0a1d9148141a49c7b9a7130fc08  agave.tar.gz' | sha256sum -c -
 	fi
-	echo 'a577b05c034d6556a2e451dd2754a52fc9d04bc1421532e17234ebb47f059fae  agave.tar.gz' | sha256sum -c -
 	tar xf agave.tar.gz -C src --strip-components=1
 fi
 for p in picasso curl; do

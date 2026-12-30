@@ -1,5 +1,11 @@
 # fw89-agave
 
+Build from the repository root with `python3 ../FW89/tools/sdk/fw89pkg.py build .`
+after building FW89. The SDK reads the version, listing and screenshot paths from
+`fw89.json`, runs the local Makefile to build the compact module and validates
+`agave.pkg89`. The engine sources are bundled. The port uses zlib from the FW89
+source tree. No downloads or local credentials are needed.
+
 Agave as an installable FW89 keypad browser. It connects directly over HTTP or HTTPS. Rendering, text extraction, image decoding and optional JavaScript all run on the phone.
 
 **agave.pkg89** installs Agave Browser 1.17 with QuickJS. **Requires FW89 with the SDK 0.74 glyph API** from branch `fw89-agave-sdk` or the matching patch in the bundle. Older firmware cannot load this package.
@@ -131,7 +137,7 @@ cd ../fw89-agave
 make -j8 FW89="$FW" check
 ```
 
-The default SDK is `$FW/build/sgold2-240x320-debug/sdk`. Set SDK to another generated SDK path if needed. The first build downloads a pinned archive and checks SHA-256. For an offline rebuild with the same original tarball, export AGAVE_ARCHIVE to its absolute filename. Move the build directory aside before changing the SDK or toolchain. Make check compares both ELF files at every relocation and runs native URL, text reader, cookie isolation and storage persistence tests.
+The default SDK is `$FW/build/sgold2-240x320-debug/sdk`. Set SDK to another generated SDK path if needed. The first build checks and unpacks the bundled source in `vendor/agave.tar.gz`. To use the original full upstream archive instead, export AGAVE_ARCHIVE to its absolute filename. Move the build directory aside before changing the SDK or toolchain. Make check compares both ELF files at every relocation and runs native URL, text reader, cookie isolation and storage persistence tests.
 
 The release bundle includes the upstream source subset used by the browser. To use this copy or relink a modified library, export AGAVE_SOURCE to the absolute path of the extracted agave-d118... directory before a fresh build. This explicit local override bypasses the archive digest check. See THIRD_PARTY.md.
 

@@ -991,5 +991,5 @@ const struct fw89_app_def agave_app = {.id = "agave",
         .pause = pause_app,
         .resume = resume_app,
         .open = launch};
-FW89_UI_APP("agave", "1.17", agave_app);
+FW89_UI_APP("agave", FW89_APP_VERSION, agave_app);
 FW89_TITLE("Agave Browser");
