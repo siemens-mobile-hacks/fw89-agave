@@ -73,7 +73,7 @@ struct ui {
 	bool timing_render;
 #endif
 	struct fw89_key queued;
-	char current[URL_MAX + 1], caption[96], pending[URL_MAX + 1];
+	char current[URL_MAX + 1], caption[96], pending[URL_MAX + 1], offered[URL_MAX + 1];
 	uint16_t *pixels;
 	struct reader reader;
 };
@@ -213,7 +213,7 @@ static void confirm_download(fw89_screen *s, bool yes) {
 	struct ui *u = state(s);
 	u->overlay = false;
 	if (yes && !u->busy)
-		downloads_pick(&u->manager, u->p->requested, u->p->site_data);
+		downloads_pick(&u->manager, u->offered, u->p->site_data);
 	else if (!u->busy) {
 		snprintf(u->caption, sizeof(u->caption), "%s", u->p->title);
 		fw89_screen_rebuild(s);
@@ -309,9 +309,10 @@ static void poll_page(void *ctx) {
 		        p->focus, p->y, p->x, p->count, p->fit, p->script);
 #endif
 	if (done && !u->busy && p->offer && !u->paused && !u->overlay) {
+		strcpy(u->offered, p->requested);
 		struct fw89_dialog d = {.icon = FW89_ICON_GLOBE,
 		        .title = "Download file?",
-		        .text = p->requested,
+		        .text = u->offered,
 		        .left = "Save",
 		        .right = "Cancel",
 		        .done = confirm_download};
@@ -371,7 +372,10 @@ static bool edited(fw89_screen *s, const char *text, const char **why) {
 }
 static void choice_row(fw89_screen *s, unsigned i, struct fw89_row *out) {
 	struct ui *u = state(s);
-	struct choice *choice = &u->p->links[u->editing].choices[i];
+	struct link *l = &u->p->links[u->editing];
+	if (u->busy || i >= l->choice_count)
+		return;
+	struct choice *choice = &l->choices[i];
 	out->label = choice->label;
 	out->flags = FW89_ROW_DATA;
 	out->tail = FW89_TAIL_RADIO;
@@ -381,13 +385,16 @@ static void choice_build(fw89_screen *s) {
 	struct ui *u = state(s);
 	struct link *l = &u->p->links[u->editing];
 	fw89_title(s, "Select");
-	fw89_list(s, l->choice_count, FW89_ROW_SINGLE, choice_row, l->selected);
+	fw89_list(s, u->busy ? 0 : l->choice_count, FW89_ROW_SINGLE, choice_row, l->selected);
 	fw89_softkeys(s, "Select", FW89_ICON_CHECK, "Back");
 	printf("agave: select count=%u selected=%u\n", l->choice_count, l->selected);
 }
 static void choose(fw89_screen *s, unsigned i) {
 	struct ui *u = state(s);
-	unsigned index = u->p->links[u->editing].choices[i].index;
+	struct link *l = &u->p->links[u->editing];
+	if (u->busy || i >= l->choice_count)
+		return;
+	unsigned index = l->choices[i].index;
 	fw89_screen_pop(s);
 	u->p->navigation = PUSH;
 	submit(u, ACTIVATE, u->editing, 3 + index);
@@ -978,10 +985,21 @@ static void resume_app(fw89_app *app) {
 	struct ui *u = fw89_app_data(app);
 	u->paused = false;
 }
+// The page alone, without what belongs to the one before it.
+static void close_overlays(struct ui *u) {
+	fw89_screen_above(u->screen, NULL, NULL);
+	// The page's own menu or dialog has no close call. A progress dialog replaces it and has one.
+	fw89_progress_show(u->screen, FW89_ICON_GLOBE, "", NULL);
+	fw89_progress_close(u->screen);
+	u->overlay = false;
+}
 static void launch(fw89_app *app, const char *url) {
+	struct ui *u = fw89_app_data(app);
 	struct url parsed;
-	if (url && !url_parse(&parsed, url))
-		open_page(fw89_app_data(app), url, PUSH);
+	if (!url || url_parse(&parsed, url))
+		return;
+	close_overlays(u);
+	open_page(u, url, PUSH);
 }
 const struct fw89_app_def agave_app = {.id = "agave",
         .name = "Agave Browser",

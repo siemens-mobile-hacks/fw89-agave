@@ -8,7 +8,7 @@ source tree. No downloads or local credentials are needed.
 
 Agave as an installable FW89 keypad browser. It connects directly over HTTP or HTTPS. Rendering, text extraction, image decoding and optional JavaScript all run on the phone.
 
-**agave.pkg89** installs Agave Browser 1.17 with QuickJS. **Requires FW89 with the SDK 0.74 glyph API** from branch `fw89-agave-sdk` or the matching patch in the bundle. Older firmware cannot load this package.
+**agave.pkg89** installs Agave Browser 1.17 with QuickJS. **Requires FW89 with SDK 0.105 or later.** Older firmware cannot load this package.
 
 In Files, open the package and select **Install**, then confirm. Open Agave Browser from Apps. The separate **Run without installing** option keeps a copy in RAM until restart. If installing after a temporary run reports insufficient memory, restart and choose Install directly.
 

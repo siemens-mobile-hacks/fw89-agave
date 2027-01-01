@@ -1,14 +1,14 @@
 {
   "schema": 1,
   "name": "agave",
-  "version": "1.17.1",
+  "version": "1.17.2",
   "title": "Agave Browser",
   "description": {
     "en": "Web browser that works with the keypad. Pages, pictures and JavaScript all run on the phone, without a server in between.",
     "ru": "Браузер с управлением с клавиатуры. Страницы, картинки и JavaScript работают на самом телефоне, без промежуточного сервера."
   },
   "license": "MIT",
-  "sdk": { "min": "0.74" },
+  "sdk": { "min": "0.105" },
   "categories": ["Applications"],
   "screenshots": {
     "132x176": [
