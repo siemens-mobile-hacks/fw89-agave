@@ -9,9 +9,7 @@
   },
   "license": "MIT",
   "sdk": { "min": "0.74" },
-  "categories": [
-    "Internet"
-  ],
+  "categories": ["Applications"],
   "screenshots": {
     "132x176": [
       "screenshots/132x176/01.png",
