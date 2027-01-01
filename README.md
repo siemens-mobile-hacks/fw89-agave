@@ -74,7 +74,7 @@ The left softkey opens Options. The default destination for downloads and saved 
 
 Back keeps up to eight previous addresses. With site data off, Agave uses up to 512 KiB of RAM for complete GET responses and their downloaded images and styles. It drops decoded pixels when leaving a page. Back rebuilds the document and restores its graphical scroll position and selection where possible. Enabled scripts can run again. The oldest cached responses are released first when memory runs low. Evicted pages, POST results, incomplete responses and pages marked no-store or no-cache require a fresh GET. Reload always requests a fresh copy.
 
-The lists are local, unencrypted files under `/data/fw89var/apps`. Addresses can include query strings. They are separate from optional site data. POST bodies, failed requests, home and file transfers are excluded from the history list.
+The lists are local, unencrypted files in Agave's folder: `/card/fw89var/apps/agave` with a memory card in the phone, else `/data/fw89var/apps/agave`. Addresses can include query strings. They are separate from optional site data. POST bodies, failed requests, home and file transfers are excluded from the history list.
 
 ### Interactive pages
 
