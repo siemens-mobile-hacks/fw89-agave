@@ -23,27 +23,42 @@ extern void ag_limit(void);
 extern void ag_activate(int, const char *, bool, int);
 
 #ifndef FIRST_LINK
-#define FIRST_LINK "https://example.com/"
+// The root page is an empty document that needs its script bundle to redirect here.
+#define FIRST_LINK "https://siepatch.dev/docs/"
 #endif
+// A link's whole text is its label in the title and the link list, so the icons and
+// descriptions are generated content.
 static const char home[] =
         "<html><head><style>"
-        "body{margin:0;background:#f3f8f5;color:#163d33;font-family:sans-serif}"
-        ".banner{background:#155849;color:white;padding:6px;font-weight:bold}"
-        ".main{padding:6px}a{color:#005955;display:block;padding:4px 0}"
-        ".help{border-top:1px solid #aec6ba;padding-top:6px;margin-top:6px}"
+        "body{margin:0;background:#e6efea;color:#163d33;font-family:sans-serif;font-size:12px}"
+        "b{display:inline-block;background:#155849;color:#fff;text-align:center;width:32px;"
+        "margin-right:8px;-webkit-border-radius:3px}"
+        "a{display:block;margin:5px 6px 0;padding:4px;background:#fff;border:1px solid #bdd0c6;"
+        "color:#0b4a3e;font-size:16px;font-weight:bold;text-decoration:none}"
+        "a:before{float:left;width:32px;line-height:32px;margin-right:8px;color:#fff;"
+        "text-align:center}"
+        "a:after{display:block;color:#566e65;font-size:12px;font-weight:normal}"
+        "#s:before{content:'S';background:#00838a}#s:after{content:'Siemens Mobile Wiki'}"
+        "#f:before{content:'89';background:#155849}#f:after{content:'Firmware and apps'}"
+        "#w:before{content:'W';background:#3c4043}#w:after{content:'The free encyclopedia'}"
+        "#h:before{content:'Y';background:#e65c00}#h:after{content:'Technology news'}"
+        ".keys{padding:8px 6px 4px}.keys div{padding:2px 0}"
+        "@media screen and (max-width:180px){"
+        "a{margin:2px 2px 0;padding:1px;font-size:11px;line-height:16px}"
+        "a:before{width:16px;line-height:16px;margin-right:4px}a:after{display:none}"
+        "body{font-size:11px}.keys{padding:4px 3px}.keys div{padding:1px 0}"
+        "b{width:30px;margin-right:5px}}"
         "</style></head><body>"
-        "<div class='banner'>0 &nbsp; Open address</div><div class='main'>"
-        "<a href='" FIRST_LINK "'>Example</a>"
-        "<a href='https://news.ycombinator.com/'>Hacker News</a>"
-        "<a href='https://lite.cnn.com/'>CNN Lite</a>"
-        "<a href='https://www.wikipedia.org/'>Wikipedia</a>"
-        "<div class='help'>1 &nbsp; Download link<br>2 / 8 &nbsp; Page up / down<br>4 / 6 &nbsp; "
-        "Select link"
-        "<br>5 &nbsp; Links<br>7 &nbsp; Text view"
-        "<br>9 &nbsp; JavaScript</div>"
-        "<p id='js'>Scripts off</p><script>document.getElementById('js').textContent='Scripts "
-        "on'</script>"
-        "</div></body></html>";
+        "<div class='keys'><div><b>0</b> Enter URL</div><div><b>1</b> Download link</div>"
+        "<div><b>2 / 8</b> Page up / down</div><div><b>4 / 6</b> Select link</div>"
+        "<div><b>5</b> Links</div><div><b>7</b> Text view</div>"
+        "<div><b>9</b> JavaScript: <span id='js'>off</span></div></div>"
+        "<a id='s' href='" FIRST_LINK "'>siepatch.dev</a>"
+        "<a id='f' href='https://fw89.siepatch.dev/'>fw89.siepatch.dev</a>"
+        "<a id='w' href='https://www.wikipedia.org/'>Wikipedia</a>"
+        "<a id='h' href='https://news.ycombinator.com/'>Hacker News</a>"
+        "<script>document.getElementById('js').textContent='on'</script>"
+        "</body></html>";
 
 // A user stylesheet wins over the site's fixed dimensions, including inline styles.
 // Stack table cells rather than shrinking their contents to unreadable columns.
