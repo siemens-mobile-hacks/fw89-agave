@@ -25,7 +25,9 @@ int clear_recent(struct library *);
 struct output {
 	char path[OUTPUT_MAX];
 	fw89_file_update *file;
+	uint32_t unchecked; // written since the free space was last looked at
 };
 int output_begin_at(struct output *, const struct url *, const char *extension, const char *folder);
 int output_begin(struct output *, const struct url *, const char *extension);
+int output_write(struct output *, const void *data, size_t n);
 int output_finish(struct output *, int error);

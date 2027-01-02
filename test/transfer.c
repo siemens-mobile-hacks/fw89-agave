@@ -9,6 +9,13 @@ struct fw89_file_update {
 	char name[128];
 };
 static bool fail;
+static uint64_t room = 1 << 30;
+bool fw89_fs_space(const char *dir, uint64_t *avail, uint64_t *total, uint64_t *unit) {
+	assert(!strcmp(dir, "/data"));
+	*avail = room;
+	*total = 1 << 30;
+	return true;
+}
 fw89_file_update *fw89_fs_begin(const char *path) {
 	fw89_file_update *out = calloc(1, sizeof(*out));
 	assert(out);
@@ -21,6 +28,8 @@ int fw89_fs_write(fw89_file_update *out, const void *data, size_t len) {
 	if (fail)
 		return -ENOSPC;
 	assert(fwrite(data, 1, len, out->file) == len);
+	assert(room >= len);
+	room -= len;
 	return 0;
 }
 void fw89_fs_abort(fw89_file_update *out) {
@@ -161,6 +170,14 @@ int main(void) {
 	fail = true;
 	assert(transfer("abc", false, false) == -ENOSPC);
 	fail = false;
+	// The phone keeps some room for itself.
+	static char much[80 * 1024 + 1];
+	memset(much, 'x', sizeof(much) - 1);
+	room = 512 * 1024 - 1;
+	assert(transfer("abc", false, false) == -ENOSPC && room == 512 * 1024 - 1);
+	room = 544 * 1024;
+	assert(transfer(much, false, false) == -ENOSPC && room >= 480 * 1024 - 19);
+	room = 1 << 30;
 	assert(access("downloads/test-2.bin", F_OK) < 0);
 	struct library lib = {0}, reopened = {0};
 	library_load(&lib);

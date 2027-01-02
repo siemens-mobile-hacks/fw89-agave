@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "agave",
-  "version": "1.17.2",
+  "version": "1.17.3",
   "title": "Agave Browser",
   "description": {
     "en": "Web browser that works with the keypad. Pages, pictures and JavaScript all run on the phone, without a server in between.",

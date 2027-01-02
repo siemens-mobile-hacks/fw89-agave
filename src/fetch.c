@@ -531,7 +531,7 @@ static int stream_file(struct fetch *f, int fd, char *buf, size_t cap, size_t le
 					err = -EFBIG;
 					break;
 				}
-				err = fw89_fs_write(file->out.file, buf + pos, n);
+				err = output_write(&file->out, buf + pos, n);
 				if (err)
 					break;
 				pos += n;
@@ -831,7 +831,7 @@ static void *run(void *arg) {
 			err = output_begin_at(&file->out, &f->url, NULL, file->folder);
 		for (size_t off = 0; !err && off < res->len; off += 4096)
 			err = cancelled(f) ? -ECANCELED
-			                   : fw89_fs_write(file->out.file, res->body + off,
+			                   : output_write(&file->out, res->body + off,
 			                             res->len - off < 4096 ? res->len - off : 4096);
 		err = output_finish(&file->out, err);
 		if (!err)

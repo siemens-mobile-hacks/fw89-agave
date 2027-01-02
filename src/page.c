@@ -533,7 +533,10 @@ static void reader(struct page *p, const char *reason) {
 			page_link(links->link[i].url, NULL, 0, 0, 0, 0, false);
 		free(links);
 	}
-	if (!p->text || !*p->text) {
+	if (!p->text) {
+		p->text = strdup("Not enough memory to show this page. Close other apps and try again.");
+		status(p, "Out of memory");
+	} else if (!*p->text) {
 		free(p->text);
 		p->text = strdup("No readable HTML. This site may require JavaScript.");
 		status(p, "No readable text");
@@ -612,7 +615,7 @@ static void save_file(struct page *p) {
 			err = -ECANCELED;
 			break;
 		}
-		err = fw89_fs_write(out.file, p->html + off, p->len - off < 4096 ? p->len - off : 4096);
+		err = output_write(&out, p->html + off, p->len - off < 4096 ? p->len - off : 4096);
 	}
 	err = output_finish(&out, err);
 	if (!err) {

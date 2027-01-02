@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <fw89/fw89.h>
 #include <fw89/package.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -931,7 +932,7 @@ static int create(fw89_app *app) {
 	if (!u || !p) {
 		free(u);
 		free(p);
-		return -1;
+		return -ENOMEM;
 	}
 	u->app = app;
 	u->manager.app = app;
@@ -966,7 +967,7 @@ fail:
 	free(u->pixels);
 	free(u);
 	fw89_app_set_data(app, NULL);
-	return -1;
+	return -ENOMEM;
 }
 static void destroy(fw89_app *app) {
 	struct ui *u = fw89_app_data(app);

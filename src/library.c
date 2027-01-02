@@ -157,10 +157,27 @@ int output_begin_at(
 			continue;
 		if (errno != ENOENT)
 			return -errno;
+		out->unchecked = 0;
 		out->file = fw89_fs_begin(out->path);
 		return out->file ? 0 : -errno;
 	}
 	return -EEXIST;
+}
+// Keep room for the phone's own files. Near the end of its flash every save takes seconds.
+#define ROOM_PHONE (512u * 1024u)
+#define ROOM_CARD  (64u * 1024u)
+#define ROOM_STEP  (32u * 1024u)
+int output_write(struct output *out, const void *data, size_t n) {
+	if (!out->unchecked || out->unchecked >= ROOM_STEP) {
+		bool card = !strncmp(out->path, "/card/", 6);
+		uint64_t avail, total;
+		if (fw89_fs_space(card ? "/card" : "/data", &avail, &total, NULL) &&
+		        avail < (card ? ROOM_CARD : ROOM_PHONE) + n)
+			return -ENOSPC;
+		out->unchecked = 0;
+	}
+	out->unchecked += n;
+	return fw89_fs_write(out->file, data, n);
 }
 int output_finish(struct output *out, int error) {
 	if (!out->file)
